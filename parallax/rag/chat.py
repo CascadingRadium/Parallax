@@ -41,6 +41,8 @@ class Chat:
         assert rag is not None, "start the engine first"
         param = QueryParam(mode=self.mode, enable_rerank=False, conversation_history=self.history[-2 * self.history_turns:])
         result = await rag.aquery_llm(question, param)
+        if result.get("status") == "failure":
+            raise RuntimeError(f"query failed: {result.get('message') or 'unknown error'}")
         text = (result.get("llm_response") or {}).get("content") or result.get("message") or ""
         data = result.get("data") or {}
         join = self.provenance.join_chunks([c["chunk_id"] for c in data.get("chunks") or []])

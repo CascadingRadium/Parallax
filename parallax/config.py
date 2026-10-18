@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Literal
 
 Quant = Literal["nf4", "int8", "none"]
+QUANTS = ("nf4", "int8", "none")
 
 ENV_PREFIX = "PARALLAX_"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +50,7 @@ class Settings:
     docling_ocr: bool = True                         # LightRAG's recommended default; OCR runs on every page
     docling_device: str = "cpu"                      # "cpu" keeps ~2 GB of VRAM free for the VLM; "cuda" is ~10x faster per page
     docling_threads: int = field(default_factory=lambda: os.cpu_count() or 1)   # CPU threads for Docling: all of them
+    docling_timeout: int = 7200                      # seconds LightRAG waits for Docling to parse one PDF (its default is 20 minutes)
     docling_workers: int = 1                         # parallel Docling conversions; one, since each already uses every thread
     docling_startup_timeout: int = 300               # seconds to wait for /health (the first start downloads models)
 
@@ -88,15 +90,26 @@ class Settings:
     def docling_endpoint(self) -> str:
         return f"http://{self.docling_host}:{self.docling_port}"
 
+    def __post_init__(self):
+        if self.llm_quant not in QUANTS:                 # a typo here would silently load the 18 GB bf16 model
+            raise ValueError(f"llm_quant must be one of {QUANTS}, not {self.llm_quant!r}")
+
     @classmethod
     def from_env(cls, **overrides) -> "Settings":
         """Defaults, then PARALLAX_* environment variables, then explicit keyword overrides."""
         values = {}
         for f in fields(cls):
-            raw = os.environ.get(ENV_PREFIX + f.name.upper())
+            var = ENV_PREFIX + f.name.upper()
+            raw = os.environ.get(var)
             if raw is not None:
-                values[f.name] = _coerce(f.type, raw)
+                try:
+                    values[f.name] = _coerce(f.type, raw)
+                except ValueError as e:
+                    raise ValueError(f"{var}={raw!r}: {e}") from None
         return cls(**{**values, **overrides})
+
+
+_TRUE, _FALSE = {"1", "true", "yes", "on"}, {"0", "false", "no", "off"}
 
 
 def _coerce(annotation, raw: str):
@@ -105,7 +118,13 @@ def _coerce(annotation, raw: str):
     if name == "Path":
         return Path(raw).expanduser()
     if name == "int":
-        return int(raw)
+        try:
+            return int(raw)
+        except ValueError:
+            raise ValueError("expected an integer") from None
     if name == "bool":
-        return raw.strip().lower() in {"1", "true", "yes", "on"}
+        word = raw.strip().lower()
+        if word not in _TRUE | _FALSE:
+            raise ValueError("expected true or false")
+        return word in _TRUE
     return raw

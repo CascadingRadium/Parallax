@@ -46,6 +46,7 @@ class _Index:
         self.folder = folder
         self._bm25: bm25s.BM25 | None = None
         self._rows: list[dict] | None = None
+        self._stamp: int | None = None               # rows.json modification time: a rebuild replaces the files under us
 
     @staticmethod
     def build(folder: Path, rows: list[dict], texts: list[str]) -> int:
@@ -66,11 +67,14 @@ class _Index:
         return len(rows)
 
     def search(self, query: str, k: int) -> list[tuple[dict, float]]:
-        if self._rows is None:
-            if not (self.folder / "rows.json").exists():
-                return []
-            self._rows = json.loads((self.folder / "rows.json").read_text())
+        rows_file = self.folder / "rows.json"
+        if not rows_file.exists() or k < 1:
+            return []
+        stamp = rows_file.stat().st_mtime_ns
+        if self._rows is None or stamp != self._stamp:
+            self._rows = json.loads(rows_file.read_text())
             self._bm25 = bm25s.BM25.load(self.folder) if (self.folder / "params.index.json").exists() else None
+            self._stamp = stamp
         if not self._rows or self._bm25 is None:
             return []
         q = bm25s.tokenize(query, stopwords="en", stemmer=_STEMMER, show_progress=False)

@@ -27,6 +27,9 @@ dependencies = [
     "python-multipart",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio", "pytest-cov"]
+
 [project.scripts]
 parallax = "parallax.cli:main"
 
@@ -36,3 +39,9 @@ include = ["parallax*"]
 [tool.setuptools.package-data]
 "parallax.parsing" = ["requirements-docling.txt"]
 "parallax.models" = ["pins.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore::UserWarning"]

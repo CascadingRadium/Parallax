@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 
 from lightrag.constants import PARSED_DIR_NAME
@@ -35,6 +34,7 @@ class PageIndex:
 
     def __init__(self, docling_dir: str | Path):
         self.parsed_root = Path(docling_dir) / PARSED_DIR_NAME
+        self._cache: dict[str, dict] = {}        # every PDF's sidecar, kept: a scan across hundreds of PDFs must not reload them
 
     def cite(self, document: str, chunk: dict) -> Citation:
         """The Citation for a LightRAG text-chunk record (its `sidecar.refs` and `content`)."""
@@ -42,7 +42,7 @@ class PageIndex:
         sidecar = self._load(document)
         pages: set[int] = set()
         for ref in refs:
-            block_id = ref["id"] if ref.get("type") == "block" else sidecar["owner"].get(ref.get("id"))
+            block_id = ref.get("id") if ref.get("type") == "block" else sidecar["owner"].get(ref.get("id"))
             pages |= sidecar["pages"].get(block_id, set())
         kinds = {KINDS.get(r.get("type"), "text") for r in refs} or {"text"}
         kind = "text" if "text" in kinds else sorted(kinds)[0]
@@ -72,15 +72,21 @@ class PageIndex:
         """The sidecar record of a drawing, with `file` set to the absolute path of its image."""
         return self._load(document)["drawings"].get(drawing_id)
 
-    @lru_cache(maxsize=64)
     def _load(self, document: str) -> dict:
         """{"positions": block id -> [(page, bbox, origin)], "pages": block id -> page set,
             "owner": table/drawing id -> block id}; empty if the PDF has no sidecar."""
+        if document not in self._cache:
+            self._cache[document] = self._read_sidecar(document)
+        return self._cache[document]
+
+    def _read_sidecar(self, document: str) -> dict:
         folder = self.parsed_root / f"{document}.parsed"
         out: dict = {"positions": {}, "pages": {}, "owner": {}, "tables": {}, "drawings": {}}
         for blocks in folder.glob("*.blocks.jsonl"):
             doc_origin = ""
             for line in blocks.read_text().splitlines():
+                if not line.strip():
+                    continue
                 row = json.loads(line)
                 if row.get("type") == "meta":
                     doc_origin = (row.get("bbox_attributes") or {}).get("origin", "")

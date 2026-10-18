@@ -40,6 +40,8 @@ class QwenVLM:
     # -- lifecycle ---------------------------------------------------------------------------------------------
 
     def load(self) -> "QwenVLM":
+        if not torch.cuda.is_available():
+            raise RuntimeError("Qwen needs a CUDA GPU and torch sees none (in Docker: run with --gpus all)")
         s = self.settings
         revision = s.llm_revision or revision_of(s.llm_id)         # the pinned commit, so a moved `main` cannot change the model
         self.processor = AutoProcessor.from_pretrained(s.llm_id, revision=revision, padding_side="left")
@@ -85,9 +87,15 @@ class QwenVLM:
         text = self.processor.apply_chat_template(messages, add_generation_prompt=True, tokenize=False,
                                                   enable_thinking=thinking)
         enc = self.processor(text=[text], images=images or None, return_tensors="pt").to(self.model.device)
-        with self._lock, torch.inference_mode():
-            out = self.model.generate(**enc, max_new_tokens=max_new_tokens or self.settings.llm_max_new_tokens,
-                                      do_sample=False)
+        try:
+            with self._lock, torch.inference_mode():
+                out = self.model.generate(**enc, max_new_tokens=max_new_tokens or self.settings.llm_max_new_tokens,
+                                          do_sample=False)
+        except torch.cuda.OutOfMemoryError:
+            del enc
+            gc.collect()
+            torch.cuda.empty_cache()                               # give the failed call's memory back before the next one
+            raise
         reply = self.processor.decode(out[0][enc["input_ids"].shape[1]:], skip_special_tokens=True)
         reply = _THINK.sub("", reply).split("</think>")[-1].strip()
         return extract_json(reply) if json_mode else reply
@@ -109,7 +117,8 @@ class QwenVLM:
         """The `llm_model_func` / vlm-role function LightRAG calls; accepts its extra keyword arguments."""
         async def func(prompt, system_prompt=None, history_messages=None, enable_cot=False, stream=False,
                        response_format=None, image_inputs=None, max_tokens=None, hashing_kv=None, **kwargs):
-            wants_json = bool(response_format) and response_format.get("type") in ("json_object", "json_schema")
+            wants_json = bool(response_format) and (not isinstance(response_format, dict)
+                                                    or response_format.get("type") in ("json_object", "json_schema"))
             images = [Image.open(io.BytesIO(n.raw_bytes)) for n in normalize_image_inputs(image_inputs)]
             reply = await self.agenerate(prompt, system=system_prompt, history=_text_history(history_messages),
                                          images=images, max_new_tokens=max_tokens, json_mode=wants_json)

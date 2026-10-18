@@ -8,6 +8,7 @@ function which it is embedding (`context="query"` / `"document"`).
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import numpy as np
 from sentence_transformers import SentenceTransformer
@@ -24,6 +25,7 @@ class Embedder:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.model: SentenceTransformer | None = None
+        self._lock = threading.Lock()          # LightRAG runs several embedding workers; the tokenizer cannot be shared by threads
 
     def load(self) -> "Embedder":
         s = self.settings
@@ -46,8 +48,9 @@ class Embedder:
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
         prefix = BGE_QUERY_PREFIX if is_query and "bge" in self.settings.embed_id.lower() else ""
-        return self.model.encode([prefix + t for t in texts], normalize_embeddings=True, convert_to_numpy=True,
-                                 show_progress_bar=False).astype(np.float32)
+        with self._lock:
+            return self.model.encode([prefix + t for t in texts], normalize_embeddings=True, convert_to_numpy=True,
+                                    show_progress_bar=False).astype(np.float32)
 
     def lightrag_func(self) -> EmbeddingFunc:
         async def embed(texts: list[str], context: str = "document", **kwargs) -> np.ndarray:

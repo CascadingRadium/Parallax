@@ -7,6 +7,7 @@ so "did retrieval reach the gold pages?" is a set comparison.
 from __future__ import annotations
 
 import json
+import random
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator
@@ -45,6 +46,12 @@ class QA:
         return "cross-page" if len(pages) > 1 else "single"
 
 
+def _evidence(e: dict) -> Evidence:
+    """Gold evidence in either stored format: {"document", "pages": [...]} or the older {"document", "page": n}."""
+    pages = tuple(e["pages"]) if "pages" in e else (int(e["page"]),)
+    return Evidence(e["document"], pages, e.get("chunk_id", ""), e.get("kind", ""))
+
+
 class QASet:
     def __init__(self, qas: list[QA] | None = None, name: str = ""):
         self.qas = qas or []
@@ -57,11 +64,27 @@ class QASet:
     def load(cls, path: str | Path, name: str = "") -> "QASet":
         qas = []
         for line in Path(path).read_text().splitlines():
+            if not line.strip():
+                continue
             d = json.loads(line)
-            d["evidence"] = [Evidence(e["document"], tuple(e["pages"]), e.get("chunk_id", ""), e.get("kind", ""))
-                             for e in d["evidence"]]
+            d["evidence"] = [_evidence(e) for e in d["evidence"]]
             qas.append(QA(**d))
         return cls(qas, name)
+
+    def sample(self, n: int, seed: int = 0, available: set[str] | None = None) -> "QASet":
+        """n random questions that have gold evidence (and, if `available` is given, whose gold PDFs are all in it).
+        The same seed gives the same sample, so a batch can be reproduced."""
+        pool = [q for q in self.qas if q.evidence and (available is None or q.documents <= available)]
+        return QASet(random.Random(seed).sample(pool, min(n, len(pool))), self.name)
+
+    def canonicalized(self, canonical: Callable[[str], str]) -> "QASet":
+        """The same questions with gold documents renamed through `canonical` (Corpus.canonical), so a gold page in an
+        identical copy of a PDF is matched against the copy that was actually indexed."""
+        out = []
+        for q in self.qas:
+            evidence = list(dict.fromkeys(Evidence(canonical(e.document), e.pages, e.chunk_id, e.kind) for e in q.evidence))
+            out.append(QA(q.id, q.question, q.answers, evidence, q.meta))
+        return QASet(out, self.name)
 
     def filter(self, pred: Callable[[QA], bool]) -> "QASet":
         return QASet([q for q in self.qas if pred(q)], self.name)

@@ -56,6 +56,8 @@ class LightRagRetriever:
         rag = self.engine.rag
         assert rag is not None, "start the engine first"
         result = await rag.aquery_data(question, QueryParam(mode=mode or self.mode, enable_rerank=False))
+        if result.get("status") == "failure":
+            raise RuntimeError(f"retrieval failed: {result.get('message') or 'unknown error'}")
         data = result.get("data") or {}
         chunks = []
         for c in data.get("chunks") or []:

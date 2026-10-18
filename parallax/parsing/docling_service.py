@@ -7,7 +7,10 @@ its health check, and builds the DOCLING_* environment LightRAG reads.
 
 from __future__ import annotations
 
+import atexit
+import ctypes
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -17,6 +20,15 @@ from pathlib import Path
 from parallax.config import Settings
 
 REQUIREMENTS = Path(__file__).with_name("requirements-docling.txt")      # shipped inside the package
+_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # the health check is always local
+
+
+def _die_with_parent() -> None:
+    """Linux: ask the kernel to SIGTERM this child if the parent dies (even by SIGKILL), so no docling-serve is orphaned."""
+    try:
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)       # PR_SET_PDEATHSIG
+    except Exception:
+        pass
 
 
 class DoclingService:
@@ -45,7 +57,7 @@ class DoclingService:
 
     def is_healthy(self) -> bool:
         try:
-            with urllib.request.urlopen(f"{self.settings.docling_endpoint}/health", timeout=2) as r:
+            with _NO_PROXY.open(f"{self.settings.docling_endpoint}/health", timeout=2) as r:
                 return r.status == 200
         except OSError:
             return False
@@ -64,7 +76,8 @@ class DoclingService:
         with self.log_path.open("ab") as log:
             self._proc = subprocess.Popen(
                 [str(self.executable), "run", "--host", s.docling_host, "--port", str(s.docling_port)],
-                stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+                stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True, preexec_fn=_die_with_parent)
+        atexit.register(self.stop)
         deadline = time.monotonic() + s.docling_startup_timeout
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
@@ -76,14 +89,24 @@ class DoclingService:
         raise TimeoutError(f"docling-serve not healthy after {s.docling_startup_timeout}s; see {self.log_path}")
 
     def stop(self) -> None:
-        if self._proc is not None and self._proc.poll() is None:
-            self._proc.terminate()
-            try:
-                self._proc.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                self._proc.kill()
-                self._proc.wait()
-        self._proc = None
+        """Stop the server we started, with its worker processes (they share its process group). A server that was already
+        running when we called start() is not ours and is left alone."""
+        proc, self._proc = self._proc, None
+        if proc is None or proc.poll() is not None:
+            return
+        self._signal_group(proc, signal.SIGTERM)
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            self._signal_group(proc, signal.SIGKILL)
+            proc.wait()
+
+    @staticmethod
+    def _signal_group(proc: subprocess.Popen, sig: int) -> None:
+        try:
+            os.killpg(proc.pid, sig)                              # start_new_session made the server its own group leader
+        except ProcessLookupError:
+            pass
 
     def __enter__(self) -> "DoclingService":
         return self.start()
@@ -96,7 +119,9 @@ class DoclingService:
     def lightrag_env(self) -> dict[str, str]:
         """The DOCLING_* variables LightRAG's Docling engine reads; apply with os.environ.update before building LightRAG."""
         ocr = "true" if self.settings.docling_ocr else "false"
-        return {"DOCLING_ENDPOINT": self.settings.docling_endpoint, "DOCLING_DO_OCR": ocr, "DOCLING_FORCE_OCR": ocr}
+        poll = 5                                                   # seconds per poll (LightRAG's default); the budget is in polls
+        return {"DOCLING_ENDPOINT": self.settings.docling_endpoint, "DOCLING_DO_OCR": ocr, "DOCLING_FORCE_OCR": ocr,
+                "DOCLING_POLL_INTERVAL_SECONDS": str(poll), "DOCLING_MAX_POLLS": str(-(-self.settings.docling_timeout // poll))}
 
     def __repr__(self) -> str:
         state = "running" if self.is_healthy() else "stopped"

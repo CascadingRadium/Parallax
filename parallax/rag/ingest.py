@@ -18,7 +18,7 @@ from parallax.corpus import Corpus
 from parallax.rag.bm25 import Bm25Indexes
 from parallax.rag.engine import RagEngine
 
-PROCESSED, FAILED = "processed", "failed"
+PROCESSED, FAILED, DUPLICATE = "processed", "failed", "duplicate"
 
 
 @dataclass
@@ -45,7 +45,7 @@ class IngestReport:
 
     @property
     def failed(self) -> list[DocResult]:
-        return [r for r in self.results if r.status != PROCESSED]
+        return [r for r in self.results if r.status not in (PROCESSED, DUPLICATE)]
 
     def __repr__(self) -> str:
         return (f"IngestReport({len(self.processed)} processed, {len(self.skipped)} skipped, "
@@ -58,7 +58,7 @@ class Ingestor:
 
     async def ingest(self, corpus: Corpus) -> IngestReport:
         rag, settings = self._rag(), self.engine.settings
-        names = corpus.names()
+        names = corpus.unique_names()                      # an identical copy of a PDF is the same document: skipped
         before = {n: await self._status(n) for n in names}
         state = {n: (d or {}).get("status") for n, d in before.items()}
         new = [n for n in names if before[n] is None]
@@ -69,22 +69,27 @@ class Ingestor:
             await rag.apipeline_enqueue_documents(
                 [""] * len(new), file_paths=new, docs_format="pending_parse", parse_engine="docling",
                 process_options=settings.process_options)
-        if new or FAILED in state.values():    # failed documents are retried by the same call
+        if any(state[n] != PROCESSED for n in names):   # new, failed, or left half-done by an interrupted run: all resumed here
             await rag.apipeline_process_enqueue_documents()
+        after = {n: await self._status(n) for n in names}
         report = IngestReport()
-        indexes = Bm25Indexes.from_settings(settings)
-        if new or FAILED in state.values() or not indexes.exists():     # the graph changed (or BM25 was never built)
+        finished = any(state[n] != PROCESSED and (after[n] or {}).get("status") == PROCESSED for n in names)
+        if finished or not Bm25Indexes.from_settings(settings).exists():   # the graph changed (or BM25 was never built)
             report.bm25 = await asyncio.to_thread(Bm25Indexes.build, settings.kg_dir, settings.bm25_dir)
         for n in names:
-            doc = await self._status(n)
+            doc = after[n]
             report.results.append(DocResult(
                 name=n, status=doc["status"] if doc else "missing", chunks=int((doc or {}).get("chunks_count") or 0),
                 error=(doc or {}).get("error_msg") or "", skipped=state[n] == PROCESSED))
+        for n, original in corpus.aliases().items():
+            if n in corpus.names():
+                report.results.append(DocResult(n, DUPLICATE, error=f"same content as {original}", skipped=True))
         return report
 
     async def statuses(self, corpus: Corpus) -> dict[str, str | None]:
-        """LightRAG's status for each PDF in the corpus ("processed", "failed", "parsing", ...), or None if it has none."""
-        return {n: (d or {}).get("status") for n in corpus.names() for d in [await self._status(n)]}
+        """LightRAG's status for each PDF in the corpus ("processed", "failed", "parsing", ...), or None if it has none.
+        An identical copy of another PDF reports its original's status, since it is indexed through it."""
+        return {n: (d or {}).get("status") for n in corpus.names() for d in [await self._status(corpus.canonical(n))]}
 
     async def _status(self, name: str) -> dict | None:
         """The LightRAG record for a PDF filename, with `status` as a plain string, or None if LightRAG has none."""

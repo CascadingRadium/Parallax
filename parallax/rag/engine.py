@@ -23,7 +23,8 @@ from parallax.parsing.docling_service import DoclingService
 
 class RagEngine:
     def __init__(self, settings: Settings | None = None, parse: bool = True):
-        """`parse=False` is for query-only sessions: docling-serve is not started, so PDFs cannot be ingested."""
+        """`parse=False`: docling-serve is not started. That is right for query-only sessions, and for a build whose PDFs all
+        have a valid cached Docling bundle (see parsing/features.py); a PDF without one cannot be ingested."""
         self.settings = settings or Settings.from_env()
         self.parse = parse
         self.docling = DoclingService(self.settings)
@@ -37,9 +38,9 @@ class RagEngine:
             d.mkdir(parents=True, exist_ok=True)
         os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")   # less fragmentation on a shared 12 GB GPU
         try:
+            os.environ.update(self.docling.lightrag_env())          # LightRAG checks cached Docling bundles against these
             if self.parse:
                 await asyncio.to_thread(self.docling.start)
-                os.environ.update(self.docling.lightrag_env())
             os.environ["INPUT_DIR"] = str(s.docling_dir)       # where LightRAG looks for the PDFs it parses
             await asyncio.to_thread(self.qwen.load)
             await asyncio.to_thread(self.embedder.load)
@@ -68,14 +69,22 @@ class RagEngine:
         )
 
     async def stop(self) -> None:
-        if self.rag is not None:
-            await self.rag.finalize_storages()
-            self.rag = None
-        self.qwen.unload()
-        self.embedder.model = None
-        await asyncio.to_thread(self.docling.stop)
-        gc.collect()                                          # worker threads drop their last tensors only after the
-        torch.cuda.empty_cache()                              # storages are closed, so release the cache last
+        """Undo start() in reverse. Every step runs even if an earlier one raises, so a failed storage flush cannot leave
+        docling-serve running or the model on the GPU."""
+        rag, self.rag = self.rag, None
+        try:
+            if rag is not None:
+                await rag.finalize_storages()
+        finally:
+            try:
+                self.qwen.unload()
+                self.embedder.model = None
+            finally:
+                try:
+                    await asyncio.to_thread(self.docling.stop)
+                finally:
+                    gc.collect()                              # worker threads drop their last tensors only after the
+                    torch.cuda.empty_cache()                  # storages are closed, so release the cache last
 
     async def __aenter__(self) -> "RagEngine":
         return await self.start()

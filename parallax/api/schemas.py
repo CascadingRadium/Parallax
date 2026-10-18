@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
+
+
+Mode = Literal["mix", "local", "global", "hybrid", "naive"]
 
 
 class PdfOut(BaseModel):
@@ -13,14 +18,14 @@ class PdfOut(BaseModel):
 
 
 class IndexOut(BaseModel):
-    state: str = Field(description="empty | not_built | building | failed | built")
+    state: str = Field(description="empty | not_built | building | failed | partial | built")
     pdfs: list[PdfOut]
     error: str = ""
 
 
 class SearchIn(BaseModel):
     question: str = Field(min_length=1)
-    mode: str = Field("mix", description="LightRAG retrieval mode: mix, local, global, hybrid or naive")
+    mode: Mode = Field("mix", description="LightRAG retrieval mode: mix, local, global, hybrid or naive")
 
 
 class EvidenceOut(BaseModel):
@@ -45,7 +50,7 @@ class NotReadyOut(BaseModel):
 
 class RetrieveIn(BaseModel):
     question: str = Field(min_length=1)
-    mode: str = Field("mix", description="LightRAG retrieval mode: mix, local, global, hybrid or naive")
+    mode: Mode = Field("mix", description="LightRAG retrieval mode: mix, local, global, hybrid or naive")
     include_images: bool = Field(True, description="send the actual images (base64) of image chunks")
 
 

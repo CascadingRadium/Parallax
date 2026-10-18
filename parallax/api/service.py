@@ -8,7 +8,9 @@ The index state is derived from LightRAG's own per-document status, so it surviv
     empty      no PDFs in the corpus
     not_built  some PDF has not been indexed yet (never built, or added since the last build)
     building   a build is running
-    failed     the last build left a PDF unprocessed; building again retries it
+    failed     nothing is indexed and the last build left a PDF unprocessed; building again retries it
+    partial    some PDFs are indexed, others not yet (a batched build in progress, or PDFs added since): search is allowed,
+               over the indexed PDFs
     built      every PDF in the corpus is indexed: search is allowed
 """
 
@@ -19,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from parallax.config import Settings
-from parallax.corpus import Corpus
+from parallax.corpus import Corpus, pdf_name
 from parallax.rag.chat import Answer, Chat
 from parallax.rag.engine import RagEngine
 from parallax.rag.generator import Generation, Generator
@@ -27,7 +29,8 @@ from parallax.rag.ingest import PROCESSED, Ingestor
 from parallax.rag.provenance import Provenance
 from parallax.rag.retriever import LightRagRetriever, Retrieval
 
-EMPTY, NOT_BUILT, BUILDING, FAILED, BUILT = "empty", "not_built", "building", "failed", "built"
+EMPTY, NOT_BUILT, BUILDING, FAILED, PARTIAL, BUILT = "empty", "not_built", "building", "failed", "partial", "built"
+SEARCHABLE = (BUILT, PARTIAL)
 
 
 def index_state(statuses: dict[str, str | None], building: bool = False, error: str = "") -> str:
@@ -36,8 +39,11 @@ def index_state(statuses: dict[str, str | None], building: bool = False, error: 
         return BUILDING
     if not statuses:
         return EMPTY
-    if all(s == PROCESSED for s in statuses.values()):
+    done = sum(s == PROCESSED for s in statuses.values())
+    if done == len(statuses):
         return BUILT
+    if done:
+        return PARTIAL
     if error or "failed" in statuses.values():
         return FAILED
     return NOT_BUILT
@@ -46,7 +52,7 @@ def index_state(statuses: dict[str, str | None], building: bool = False, error: 
 class IndexNotReady(Exception):
     def __init__(self, state: str):
         self.state = state
-        super().__init__(f"the index is {state}; search needs a built index")
+        super().__init__(f"the index is {state}; search needs a built (or partial) index")
 
 
 class PdfExists(Exception):
@@ -69,16 +75,19 @@ class IndexStatus:
     state: str
     pdfs: list[PdfStatus] = field(default_factory=list)
     error: str = ""
+    batch: tuple[int, int] | None = None      # (batches done, batches in this build) while a batched build runs
 
 
 class ParallaxService:
-    def __init__(self, settings: Settings | None = None):
+    def __init__(self, settings: Settings | None = None, parse: bool = True):
         self.settings = settings or Settings.from_env()
         self.corpus = Corpus(self.settings.pdf_dir)
-        self.engine = RagEngine(self.settings)
+        self.engine = RagEngine(self.settings, parse=parse)
         self._build: asyncio.Task | None = None
+        self._batch: tuple[int, int] | None = None
         self._error = ""
         self._provenance: Provenance | None = None
+        self._provenance_lock = asyncio.Lock()
 
     async def start(self) -> "ParallaxService":
         await self.engine.start()
@@ -97,65 +106,90 @@ class ParallaxService:
         a PDF with that name is already there, and refuses while a build is running."""
         if self._building():
             raise IndexNotReady(BUILDING)
-        name = Path(filename).stem + ".pdf"
+        name = pdf_name(Path(filename).name)                         # a bare name ending in .pdf; ValueError otherwise
         if name in self.corpus:
             raise PdfExists(name)
         return self.corpus.add_bytes(name, data)
 
     # -- build the index --------------------------------------------------------------------------------------
 
-    async def build_index(self) -> IndexStatus:
-        """Start the pipeline over every PDF in the corpus and return at once; poll `status()` for progress.
-        A build already running is left alone."""
+    async def build_index(self, names: list[str] | None = None, batch_size: int | None = None,
+                          max_batches: int | None = None) -> IndexStatus:
+        """Start the pipeline in the background and return at once; poll `status()` for progress. A build already running
+        is left alone.
+
+        names        only these PDFs (default: every PDF in the corpus); already-indexed ones are skipped
+        batch_size   index this many PDFs per pass, so each pass is flushed to disk before the next starts
+        max_batches  stop after this many batches (run again to continue where it stopped)
+        """
+        unknown = [n for n in names or [] if n not in self.corpus]
+        if unknown:
+            raise ValueError(f"not in the corpus: {', '.join(unknown[:5])}" + (f" and {len(unknown) - 5} more" if len(unknown) > 5 else ""))
         if not self._building():
             self._error = ""
-            self._build = asyncio.create_task(self._run_build())
+            self._batch = None
+            self._build = asyncio.create_task(self._run_build(names, batch_size, max_batches))
             await asyncio.sleep(0)                                  # let the task mark itself started
         return await self.status()
 
-    async def _run_build(self) -> None:
+    async def _run_build(self, names: list[str] | None, batch_size: int | None, max_batches: int | None) -> None:
         try:
-            report = await Ingestor(self.engine).ingest(self.corpus)
-            if report.failed:
-                self._error = "; ".join(f"{r.name}: {r.status} {r.error}".strip() for r in report.failed)
+            ingestor = Ingestor(self.engine)
+            wanted = [n for n in (names if names is not None else self.corpus.names()) if n in self.corpus]
+            wanted = [n for n in wanted if n not in self.corpus.aliases()]      # identical copies are indexed through their original
+            statuses = await ingestor.statuses(self.corpus.subset(wanted))
+            todo = [n for n in wanted if statuses.get(n) != PROCESSED]
+            size = batch_size or len(todo) or 1
+            batches = [todo[i:i + size] for i in range(0, len(todo), size)][:max_batches]
+            failures = []
+            for i, batch in enumerate(batches):
+                self._batch = (i, len(batches))
+                report = await ingestor.ingest(self.corpus.subset(batch))
+                failures += [f"{r.name}: {r.status} {r.error}".strip() for r in report.failed]
+                self._provenance = None                              # the stores changed: re-read them on the next search
+            self._batch = (len(batches), len(batches)) if batches else None
+            self._error = "; ".join(failures)
         except Exception as e:                                       # the state turns "failed" and carries the reason
             self._error = f"{type(e).__name__}: {e}"
         finally:
-            self._provenance = None                                  # the stores changed: re-read them on the next search
+            self._provenance = None
 
     # -- status -----------------------------------------------------------------------------------------------
 
     async def status(self) -> IndexStatus:
         statuses = await Ingestor(self.engine).statuses(self.corpus)
         pdfs = [PdfStatus(n, self.corpus.path(n).stat().st_size, statuses[n]) for n in self.corpus.names()]
-        return IndexStatus(index_state(statuses, self._building(), self._error), pdfs, self._error)
+        return IndexStatus(index_state(statuses, self._building(), self._error), pdfs, self._error, self._batch)
 
     # -- search -----------------------------------------------------------------------------------------------
 
     async def search(self, question: str, mode: str = "mix") -> Answer:
-        """Answer from the index. Raises IndexNotReady unless the index is built."""
-        state = (await self.status()).state
-        if state != BUILT:
-            raise IndexNotReady(state)
-        if self._provenance is None:
-            self._provenance = Provenance.from_settings(self.settings)
-        return await Chat(self.engine, self._provenance, mode=mode).ask(question)
+        """Answer from the index. Raises IndexNotReady unless the index is built or partial."""
+        await self._require_built()
+        return await Chat(self.engine, await self._load_provenance(), mode=mode).ask(question)
 
     async def retrieve(self, question: str, mode: str = "mix") -> Retrieval:
-        """Retrieval only: entities, relations and chunks with their PDF pages. No generation. Needs a built index."""
+        """Retrieval only: entities, relations and chunks with their PDF pages. No generation. Needs a built or partial index."""
         await self._require_built()
-        return await LightRagRetriever(self.engine, self.provenance(), mode).retrieve(question)
+        return await LightRagRetriever(self.engine, await self._load_provenance(), mode).retrieve(question)
 
     async def rag(self, question: str, mode: str = "mix") -> tuple[Retrieval, Generation]:
-        """Retrieval, then Qwen answers from the retrieval output and the question. Needs a built index."""
+        """Retrieval, then Qwen answers from the retrieval output and the question. Needs a built or partial index."""
         retrieval = await self.retrieve(question, mode)
         generator = Generator(self.engine.qwen, self.settings.context_tokens, self.settings.llm_max_new_tokens)
         return retrieval, await generator.generate(retrieval)
 
     async def _require_built(self) -> None:
         state = (await self.status()).state
-        if state != BUILT:
+        if state not in SEARCHABLE:
             raise IndexNotReady(state)
+
+    async def _load_provenance(self) -> Provenance:
+        """Read the index files off the event loop (they can be hundreds of MB), once, however many searches ask at the same time."""
+        async with self._provenance_lock:
+            if self._provenance is None:
+                self._provenance = await asyncio.to_thread(Provenance.from_settings, self.settings)
+            return self._provenance
 
     def provenance(self) -> Provenance:
         """The provenance API over the current index (re-read after each build)."""

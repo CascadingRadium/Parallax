@@ -1,0 +1,76 @@
+from pathlib import Path
+
+import pytest
+
+import parallax.config as config
+from parallax.config import Settings
+
+
+def test_paths_derive_from_data_dir(tmp_path):
+    s = Settings(data_dir=tmp_path)
+    assert s.pdf_dir == tmp_path / "pdfs"
+    assert s.index_dir == tmp_path / "index"
+    assert s.docling_dir == tmp_path / "index" / "docling"
+    assert s.kg_dir == tmp_path / "index" / "kg"
+    assert s.bm25_dir == tmp_path / "index" / "bm25"
+
+
+def test_each_component_owns_one_folder_under_index(tmp_path):
+    s = Settings(data_dir=tmp_path)
+    assert {p.parent for p in (s.docling_dir, s.kg_dir, s.bm25_dir)} == {s.index_dir}
+
+
+def test_docling_endpoint_and_defaults():
+    s = Settings()
+    assert s.docling_endpoint == "http://127.0.0.1:5001"
+    assert s.docling_device == "cpu" and s.docling_ocr is True
+    assert s.docling_threads >= 1 and s.docling_timeout >= 3600
+
+
+def test_from_env_coerces_each_type(monkeypatch, tmp_path):
+    monkeypatch.setenv("PARALLAX_DATA_DIR", "~/somewhere")
+    monkeypatch.setenv("PARALLAX_DOCLING_PORT", "6000")
+    monkeypatch.setenv("PARALLAX_VLM_ENABLED", "false")
+    monkeypatch.setenv("PARALLAX_DOCLING_OCR", "YES")
+    monkeypatch.setenv("PARALLAX_LLM_QUANT", "int8")
+    s = Settings.from_env()
+    assert s.data_dir == Path("~/somewhere").expanduser()
+    assert s.docling_port == 6000 and s.docling_endpoint.endswith(":6000")
+    assert s.vlm_enabled is False and s.docling_ocr is True
+    assert s.llm_quant == "int8"
+
+
+def test_keyword_overrides_beat_the_environment(monkeypatch):
+    monkeypatch.setenv("PARALLAX_DOCLING_PORT", "6000")
+    assert Settings.from_env(docling_port=7000).docling_port == 7000
+
+
+@pytest.mark.parametrize("var, value, fragment", [
+    ("PARALLAX_DOCLING_PORT", "abc", "integer"),
+    ("PARALLAX_VLM_ENABLED", "maybe", "true or false"),
+])
+def test_bad_environment_values_name_the_variable(monkeypatch, var, value, fragment):
+    monkeypatch.setenv(var, value)
+    with pytest.raises(ValueError) as e:
+        Settings.from_env()
+    assert var in str(e.value) and fragment in str(e.value)
+
+
+def test_unknown_quantization_is_rejected():
+    """A typo must not silently fall through to loading the 18 GB bf16 model."""
+    with pytest.raises(ValueError, match="llm_quant"):
+        Settings(llm_quant="nf8")
+    with pytest.raises(ValueError, match="llm_quant"):
+        Settings(llm_quant="")
+
+
+def test_settings_are_frozen():
+    with pytest.raises(Exception):
+        Settings().docling_port = 1
+
+
+def test_default_docling_venv_lives_in_the_checkout_or_the_home_folder(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_path)
+    assert config._default_docling_venv() == Path.home() / ".parallax" / "venvs" / "docling"     # a wheel install: no pyproject.toml
+    (tmp_path / "pyproject.toml").write_text("")
+    assert config._default_docling_venv() == tmp_path / ".venvs" / "docling"                    # a source checkout

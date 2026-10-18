@@ -5,7 +5,7 @@
     GET  /pdfs          the corpus, with each PDF's index status
     POST /index/build   run docling -> LightRAG chunks -> KG over every PDF in the corpus, in the background   202
     GET  /index         the index state and per-PDF status (poll this while building)
-    POST /search        LightRAG's own retrieval + generation (its prompt); evidence with pages     409 until built
+    POST /search        LightRAG's own retrieval + generation (its prompt); evidence with pages     409 unless built or partial
     POST /retrieve      retrieval only: entities, relations, chunks with pages (no generation)      409 until built
     POST /rag           retrieval, then Qwen answers from the retrieval output + the question       409 until built
 

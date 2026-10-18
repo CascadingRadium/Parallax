@@ -180,10 +180,12 @@ class Provenance:
         self.kg_dir = Path(kg_dir)
         self.sidecar = PageIndex(docling_dir)
         self._entity_chunks: dict[str, list[str]] = {
-            name: rec["chunk_ids"] for name, rec in self._read("kv_store_entity_chunks.json").items()}
-        self._relation_chunks: dict[Relation, list[str]] = {
-            self._key(*key.split(GRAPH_FIELD_SEP, 1)): rec["chunk_ids"]
-            for key, rec in self._read("kv_store_relation_chunks.json").items()}
+            name: rec.get("chunk_ids", []) for name, rec in self._read("kv_store_entity_chunks.json").items()}
+        self._relation_chunks: dict[Relation, list[str]] = {}
+        for key, rec in self._read("kv_store_relation_chunks.json").items():
+            ends = key.split(GRAPH_FIELD_SEP, 1)
+            if len(ends) == 2:                                          # a key that is not "A<SEP>B" is not a relation
+                self._relation_chunks[self._key(*ends)] = rec.get("chunk_ids", [])
         self._records: dict[str, dict] = self._read("kv_store_text_chunks.json")
         self._chunks: dict[str, Chunk | None] = {}
         self._reverse: tuple[dict[str, list[str]], dict[str, list[Relation]]] | None = None
