@@ -173,11 +173,15 @@ def _doctor(settings: Settings) -> int:
     try:
         from huggingface_hub import scan_cache_dir
         from parallax.models.pins import PINS
-        cached = {r.repo_id: {v.commit_hash for v in r.revisions} for r in scan_cache_dir().repos}
+        from huggingface_hub.errors import CacheNotFound
+        try:
+            cached = {r.repo_id: {v.commit_hash for v in r.revisions} for r in scan_cache_dir().repos}
+        except CacheNotFound:                                   # a fresh container: nothing is cached yet
+            cached = {}
         for repo_id, spec in PINS.items():
             have = spec["revision"] in cached.get(repo_id, set())
             report(have, f"model {repo_id}", f"pinned {spec['revision'][:10]} is in the Hugging Face cache" if have
-                   else f"pinned {spec['revision'][:10]} is not cached; it downloads on first use ({spec['used_for']})")
+                   else f"pinned {spec['revision'][:10]} is not cached; it downloads on first use ({spec['used_for']})", required=False)
     except Exception as e:
         report(False, "Hugging Face cache", str(e), required=False)
     report(DoclingService(settings).installed(), "docling-serve environment", str(settings.docling_venv) if DoclingService(settings).installed()
