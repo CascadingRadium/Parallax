@@ -1,0 +1,10 @@
+.git
+.venvs
+__pycache__
+*.pyc
+*.egg-info
+build
+dist
+stub.py
+*.md
+*.pdf

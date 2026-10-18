@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "parallax"
+version = "0.1.0"
+description = "PDF RAG: Docling features -> LightRAG knowledge graph -> multi-hop retrieval, with a local Qwen3.5 VLM"
+requires-python = ">=3.11"
+# torch is not listed: it must match the machine's CUDA (see requirements.txt for the pinned set this was built on).
+# requirements.txt is the pinned, reproducible environment; these are the loose floors for `pip install -e . --no-deps` users.
+dependencies = [
+    "lightrag-hku[api]>=1.5.7,<1.6",
+    "docling>=2.140",
+    "transformers>=5.20",
+    "accelerate",
+    "bitsandbytes",
+    "qwen-vl-utils",
+    "sentence-transformers",
+    "bm25s",
+    "PyStemmer",
+    "pymupdf",
+    "pillow",
+    "numpy",
+    "fastapi",
+    "uvicorn",
+    "python-multipart",
+]
+
+[project.scripts]
+parallax = "parallax.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["parallax*"]
+
+[tool.setuptools.package-data]
+"parallax.parsing" = ["requirements-docling.txt"]
+"parallax.models" = ["pins.json"]

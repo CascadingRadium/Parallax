@@ -1,0 +1,29 @@
+--extra-index-url https://download.pytorch.org/whl/cu130
+
+# --- GPU / deep learning stack ---
+torch==2.14.1+cu130
+torchvision==0.29.1+cu130
+transformers==5.20.1
+huggingface_hub==1.33.0     # docker/download_models.py uses it directly (also pulled in by transformers)
+accelerate==1.15.0
+bitsandbytes==0.50.2         
+qwen-vl-utils==0.0.14         
+sentence-transformers==6.1.0
+flash-linear-attention==0.5.2 # Qwen3.5 linear-attention kernels
+# causal-conv1d==1.7.0 is NOT listed: PyPI builds fail against torch+cu130. It was built locally from the
+# sdist with a CUDA 13 nvcc (TORCH_CUDA_ARCH_LIST=8.9). Without it transformers falls back to a slow path.  
+
+# --- Knowledge graph RAG ---
+lightrag-hku[api]==1.5.7
+bm25s==0.3.14                # lexical (BM25) indexes over the KG's entities and relations
+PyStemmer==3.1.0              # English stemming for BM25
+
+# --- PDF feature extraction ---
+docling==2.140.0
+onnxruntime-gpu==1.31.0      
+pymupdf==1.28.2              
+pypdfium2==5.14.0
+
+# --- Misc ---
+openai==3.35.1
+numpy==2.5.4

@@ -1,0 +1,38 @@
+{
+  "Qwen/Qwen3.5-9B": {
+    "revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+    "release": null,
+    "used_for": "the language and vision model (loaded 4-bit)",
+    "refs": [
+      "main"
+    ],
+    "note": "no release tags exist upstream; pinned to the head commit of main (dated 2026-03-02) as of 2026-10-18"
+  },
+  "BAAI/bge-small-en-v1.5": {
+    "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",
+    "release": null,
+    "used_for": "embeddings for the entity, relation and chunk vector stores",
+    "refs": [
+      "main"
+    ],
+    "note": "no release tags exist upstream; pinned to the head commit of main (dated 2024-02-22) as of 2026-10-18"
+  },
+  "docling-project/docling-layout-heron": {
+    "revision": "8f39ad3c0b4c58e9c2d2c84a38465abf757272d8",
+    "release": null,
+    "used_for": "Docling page layout detection (docling asks for 'main')",
+    "refs": [
+      "main"
+    ],
+    "note": "no release tags exist upstream; pinned to the head commit of main (dated 2026-02-09) as of 2026-10-18"
+  },
+  "docling-project/docling-models": {
+    "revision": "fc0f2d45e2218ea24bce5045f58a389aed16dc23",
+    "release": "v2.3.0",
+    "used_for": "Docling TableFormer table structure (docling asks for tag 'v2.3.0')",
+    "refs": [
+      "v2.3.0"
+    ],
+    "note": "tagged release v2.3.0; main is newer but Docling requests this tag"
+  }
+}

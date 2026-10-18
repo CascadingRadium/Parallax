@@ -1,0 +1,102 @@
+"""Request and response bodies of the HTTP API."""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+
+class PdfOut(BaseModel):
+    name: str
+    size_bytes: int
+    status: str | None = Field(None, description="LightRAG's status for this PDF; null if it was never submitted")
+    indexed: bool
+
+
+class IndexOut(BaseModel):
+    state: str = Field(description="empty | not_built | building | failed | built")
+    pdfs: list[PdfOut]
+    error: str = ""
+
+
+class SearchIn(BaseModel):
+    question: str = Field(min_length=1)
+    mode: str = Field("mix", description="LightRAG retrieval mode: mix, local, global, hybrid or naive")
+
+
+class EvidenceOut(BaseModel):
+    document: str
+    pages: list[int]
+    chunk_id: str
+    kind: str
+    excerpt: str = ""
+
+
+class SearchOut(BaseModel):
+    answer: str
+    evidence: list[EvidenceOut]
+    entities: list[str]
+    relations: list[tuple[str, str]]
+
+
+class NotReadyOut(BaseModel):
+    state: str
+    message: str
+
+
+class RetrieveIn(BaseModel):
+    question: str = Field(min_length=1)
+    mode: str = Field("mix", description="LightRAG retrieval mode: mix, local, global, hybrid or naive")
+    include_images: bool = Field(True, description="send the actual images (base64) of image chunks")
+
+
+class RagIn(RetrieveIn):
+    include_images: bool = Field(False, description="send the actual images (base64) of image chunks in the retrieval")
+    return_prompt: bool = Field(False, description="include the exact prompt sent to the generator")
+
+
+class EntityOut(BaseModel):
+    name: str
+    type: str
+    description: str
+
+
+class RelationOut(BaseModel):
+    src: str
+    tgt: str
+    description: str
+    keywords: str
+
+
+class TableOut(BaseModel):
+    rows: list[list[str]]
+    caption: str = ""
+    footnotes: list[str] = []
+
+
+class ImageOut(BaseModel):
+    mime: str
+    caption: str = ""
+    data_base64: str | None = Field(None, description="the image bytes, base64; null when include_images is false")
+
+
+class ChunkOut(BaseModel):
+    chunk_id: str
+    document: str = Field(description="the PDF")
+    pages: list[int] = Field(description="1-based pages of the PDF")
+    kind: str = Field(description="text | table | image | equation")
+    text: str = Field(description="the chunk text; for a table or image, the model's description of it")
+    tables: list[TableOut] = Field([], description="the actual table rows, for table chunks")
+    images: list[ImageOut] = Field([], description="the actual images, for image chunks")
+
+
+class RetrieveOut(BaseModel):
+    question: str
+    entities: list[EntityOut]
+    relations: list[RelationOut]
+    chunks: list[ChunkOut]
+
+
+class RagOut(BaseModel):
+    answer: str
+    retrieval: RetrieveOut
+    prompt: str | None = None
