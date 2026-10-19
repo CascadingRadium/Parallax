@@ -235,12 +235,13 @@ async def _run(settings: Settings, args) -> int:
     if not wanted:
         print("nothing to do; add PDFs first: parallax add FILE...")
         return 1
-    engine = RagEngine(settings, parse=False)                     # docling-serve is the pipeline's, started per GPU turn
+    engine = RagEngine(settings, parse=False, lazy_gpu=True)    # nothing on the GPU until a worker takes its turn
     print("starting models ...")
     await engine.start()
     started = time.time()
     try:
         pipeline = Pipeline(corpus, DoclingFeatures(settings, engine.docling), Ingestor(engine), service=engine.docling,
+                            attach=engine.attach_gpu, detach=engine.detach_gpu,
                             docling_batch=args.batch_size, rag_batch=args.batch_size,
                             on_event=lambda line: print(f"[{time.time() - started:6.0f}s] {line}", flush=True))
         async with pipeline:

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Awaitable, Callable
 
 from parallax.corpus import Corpus
 from parallax.parsing.docling_service import DoclingService
@@ -34,10 +34,13 @@ class Submission:
 
 class Pipeline:
     def __init__(self, corpus: Corpus, features: DoclingFeatures, ingestor: Ingestor, gpu: Gpu | None = None,
-                 service: DoclingService | None = None, docling_batch: int = 10, rag_batch: int = 10, poll: float = 1.0,
+                 service: DoclingService | None = None, attach: Callable[[], Awaitable[None]] | None = None,
+                 detach: Callable[[], Awaitable[None]] | None = None, docling_batch: int = 10, rag_batch: int = 10, poll: float = 1.0,
                  on_event: Callable[[str], None] = lambda line: None):
-        """`service`: docling-serve, started when the Docling worker takes the GPU and stopped when it lets go (so its
-        memory is free for Qwen in between). Omit it when Docling is managed elsewhere."""
+        """The lock covers the GPU's memory, not just its compute: each worker brings its models onto the GPU when it takes
+        the lock and takes them off when it lets go.
+        `service`: docling-serve, started when the Docling worker takes the GPU and stopped when it lets go.
+        `attach` / `detach`: put LightRAG's models (Qwen, the embedder) on the GPU / take them off, around its turn."""
         self.corpus, self.features, self.ingestor = corpus, features, ingestor
         self.store: FeatureStore = features.store
         self.ledger: KgLedger = ingestor.ledger
@@ -49,7 +52,8 @@ class Pipeline:
         self.docling = GpuWorker("docling", self.gpu, self.docling_staging, self._parse, docling_batch,
                                  open=self._open_service if service else None, close=self._close_service if service else None,
                                  on_error=self._error)
-        self.lightrag = GpuWorker("lightrag", self.gpu, self.rag_staging, self._ingest, rag_batch, on_error=self._error)
+        self.lightrag = GpuWorker("lightrag", self.gpu, self.rag_staging, self._ingest, rag_batch,
+                                  open=attach, close=detach, on_error=self._error)
         self._service = service
         self._tasks: list[asyncio.Task] = []
 

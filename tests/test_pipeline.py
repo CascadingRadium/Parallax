@@ -310,3 +310,50 @@ async def test_resubmitting_a_failed_name_clears_the_failure(rig):
         assert "d0.pdf" not in pipeline.failed
         await asyncio.wait_for(pipeline.drain(), 5)
     assert ledger.pdfs() == ["d0.pdf"]
+
+
+async def test_models_are_resident_only_during_their_workers_turn(rig):
+    """Whole-GPU ownership: docling-serve and Qwen are never on the GPU together, and neither is left there after its turn."""
+    corpus, gpu, store, ledger, make = rig
+    resident, snapshots = set(), []
+
+    class Service:
+        def start(self): resident.add("docling")
+        def stop(self): resident.discard("docling")
+
+    async def attach(): resident.add("qwen")
+    async def detach(): resident.discard("qwen")
+    pipeline, feats, ing = make(service=Service(), attach=attach, detach=detach, docling_batch=2, rag_batch=2)
+    orig_parse, orig_ingest = feats.parse, ing.ingest
+
+    async def parse(*a, **k):
+        snapshots.append(("parse", set(resident)))
+        return await orig_parse(*a, **k)
+
+    async def ingest(*a, **k):
+        snapshots.append(("ingest", set(resident)))
+        return await orig_ingest(*a, **k)
+    feats.parse, ing.ingest = parse, ingest
+    async with pipeline:
+        pipeline.submit(corpus.names())
+        await asyncio.wait_for(pipeline.drain(), 10)
+    await until(lambda: not gpu.busy)
+    assert resident == set()
+    assert snapshots and all(r == {"docling"} for kind, r in snapshots if kind == "parse")
+    assert all(r == {"qwen"} for kind, r in snapshots if kind == "ingest")
+
+
+async def test_worker_closes_even_if_open_fails():
+    gpu, staging, events = Gpu(), Staging(), []
+
+    async def open_():
+        events.append("open")
+        raise RuntimeError("out of memory")
+
+    async def close():
+        events.append("close")
+    worker = GpuWorker("w", gpu, staging, None, open=open_, close=close)
+    staging.put("a")
+    with pytest.raises(RuntimeError):
+        await asyncio.wait_for(worker.run(), 2)
+    assert events == ["open", "close"] and not gpu.busy

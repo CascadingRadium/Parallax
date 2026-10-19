@@ -22,11 +22,12 @@ from parallax.parsing.docling_service import DoclingService
 
 
 class RagEngine:
-    def __init__(self, settings: Settings | None = None, parse: bool = True):
+    def __init__(self, settings: Settings | None = None, parse: bool = True, lazy_gpu: bool = False):
         """`parse=False`: docling-serve is not started. That is right for query-only sessions, and for a build whose PDFs all
         have a valid cached Docling bundle (see parsing/features.py); a PDF without one cannot be ingested."""
         self.settings = settings or Settings.from_env()
         self.parse = parse
+        self.lazy_gpu = lazy_gpu                  # start with nothing on the GPU; `attach_gpu()` / `detach_gpu()` hand it over and back
         self.docling = DoclingService(self.settings)
         self.qwen = QwenVLM(self.settings)
         self.embedder = Embedder(self.settings)
@@ -42,14 +43,28 @@ class RagEngine:
             if self.parse:
                 await asyncio.to_thread(self.docling.start)
             os.environ["INPUT_DIR"] = str(s.docling_dir)       # where LightRAG looks for the PDFs it parses
-            await asyncio.to_thread(self.qwen.load)
-            await asyncio.to_thread(self.embedder.load)
+            if self.lazy_gpu:
+                await asyncio.to_thread(self.qwen.load_processor)
+                await asyncio.to_thread(self.embedder.load, "cpu")
+            else:
+                await asyncio.to_thread(self.qwen.load)
+                await asyncio.to_thread(self.embedder.load)
             self.rag = self._build_rag()
             await self.rag.initialize_storages()
         except BaseException:
             await self.stop()
             raise
         return self
+
+    async def attach_gpu(self) -> None:
+        """Put Qwen and the embedder on the GPU (the caller holds the GPU lock)."""
+        await asyncio.to_thread(self.qwen.load_model)
+        await asyncio.to_thread(self.embedder.to, self.settings.embed_device)
+
+    async def detach_gpu(self) -> None:
+        """Take both off the GPU so another worker has all of its memory."""
+        await asyncio.to_thread(self.embedder.to, "cpu")
+        await asyncio.to_thread(self.qwen.free_model)
 
     def _build_rag(self) -> LightRAG:
         s, llm = self.settings, self.qwen.lightrag_func()

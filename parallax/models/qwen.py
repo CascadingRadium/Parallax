@@ -40,15 +40,37 @@ class QwenVLM:
     # -- lifecycle ---------------------------------------------------------------------------------------------
 
     def load(self) -> "QwenVLM":
+        """The tokenizer/processor (CPU) and the model (GPU)."""
+        return self.load_processor().load_model()
+
+    def load_processor(self) -> "QwenVLM":
+        """Only the processor and tokenizer: they live on the CPU, so LightRAG can be built while the GPU belongs to someone else."""
+        if self.processor is None:
+            s = self.settings
+            self.processor = AutoProcessor.from_pretrained(s.llm_id, revision=self._revision(), padding_side="left")
+        return self
+
+    def load_model(self) -> "QwenVLM":
+        """The weights, onto the GPU. Free them with `free_model()` when another worker needs the GPU."""
         if not torch.cuda.is_available():
             raise RuntimeError("Qwen needs a CUDA GPU and torch sees none (in Docker: run with --gpus all)")
-        s = self.settings
-        revision = s.llm_revision or revision_of(s.llm_id)         # the pinned commit, so a moved `main` cannot change the model
-        self.processor = AutoProcessor.from_pretrained(s.llm_id, revision=revision, padding_side="left")
-        self.model = AutoModelForImageTextToText.from_pretrained(
-            s.llm_id, revision=revision, device_map={"": 0}, dtype=torch.bfloat16, quantization_config=self._quant_config())
-        self.model.eval()
+        self.load_processor()
+        if self.model is None:
+            s = self.settings
+            self.model = AutoModelForImageTextToText.from_pretrained(
+                s.llm_id, revision=self._revision(), device_map={"": 0}, dtype=torch.bfloat16, quantization_config=self._quant_config())
+            self.model.eval()
         return self
+
+    def _revision(self) -> str:
+        return self.settings.llm_revision or revision_of(self.settings.llm_id)     # the pinned commit, so a moved `main` cannot change the model
+
+    def free_model(self) -> None:
+        """Give the GPU its memory back; the processor stays."""
+        with self._lock:                                       # not in the middle of a generation
+            self.model = None
+        gc.collect()
+        torch.cuda.empty_cache()
 
     def _quant_config(self) -> BitsAndBytesConfig | None:
         quant = self.settings.llm_quant
@@ -60,9 +82,8 @@ class QwenVLM:
         return None
 
     def unload(self) -> None:
-        self.model = self.processor = None
-        gc.collect()
-        torch.cuda.empty_cache()
+        self.processor = None
+        self.free_model()
 
     @property
     def loaded(self) -> bool:

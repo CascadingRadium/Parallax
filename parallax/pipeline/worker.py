@@ -33,9 +33,9 @@ class GpuWorker:
         while True:
             await self.staging.wait()
             async with self.gpu.hold(self.name):
-                if self.open:
-                    await self.open()
                 try:
+                    if self.open:
+                        await self.open()
                     while len(self.staging):
                         batch = self.staging.take(self.batch_size)
                         try:
