@@ -2,15 +2,13 @@
 
     add FILE...   copy PDFs into the corpus                       (no models loaded)
     status        the corpus and the index state                  (no models loaded)
-    qa-batch      sample dev questions and list the PDFs that hold their answers (a reproducible test batch)
     parse         run Docling on the GPU over PDFs first and keep the features (no LLM needed)
-    run           event-driven pipeline: Docling and LightRAG alternate on the GPU
-    build         run the whole pipeline over the corpus (or a batch of it), with progress
-    chat          ask questions of the built index, with sources and pages
-    serve         start the HTTP API
+    run           event-driven pipeline: Docling and LightRAG alternate on the GPU (bulk ingest, no API)
+    chat          ask questions of the searchable PDFs, with sources and pages
+    serve         start the backend: the HTTP API, with uploads ingested in the background (same as python -m parallax.main)
     doctor        check the GPU, the model cache and the docling environment
 
-Everything here is a thin wrapper over the same ParallaxService the HTTP API uses.
+`chat` and `serve` use the same ParallaxService as the HTTP API.
 """
 
 from __future__ import annotations
@@ -34,32 +32,23 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("files", nargs="+", type=Path)
     status = sub.add_parser("status", help="the corpus and the index state")
     status.add_argument("-v", "--verbose", action="store_true", help="also list every PDF that has been submitted, with its status")
-    qa = sub.add_parser("qa-batch", help="sample questions from a QA set and list the PDFs that support them")
-    qa.add_argument("--qa", type=Path, help="QA file (default: <data-dir>/qa_dev.qaset.jsonl)")
-    qa.add_argument("-n", type=int, default=10, help="how many questions to sample")
-    qa.add_argument("--seed", type=int, default=0, help="the same seed gives the same sample")
-    qa.add_argument("--out", type=Path, help="where to write the batch (default: <data-dir>/batch_dev_n<N>_seed<S>.json)")
-    parse = sub.add_parser("parse", help="run Docling over PDFs ahead of the build, into the cache the build reuses")
-    parse.add_argument("--only-from", type=Path, help="parse only the PDFs listed in this batch file (from qa-batch)")
+    parse = sub.add_parser("parse", help="run Docling over PDFs ahead of ingest, into the feature DB")
+    parse.add_argument("--only-from", type=Path, help="parse only the PDFs named in this JSON file (a list of names, or {\"pdfs\": [...]})")
     parse.add_argument("--device", default="cuda", choices=["cuda", "cpu"], help="where Docling runs (default: the GPU)")
-    build = sub.add_parser("build", help="build the index over the corpus, or a batch of it")
-    build.add_argument("--only-from", type=Path, help="build only the PDFs listed in this batch file (from qa-batch)")
-    build.add_argument("--batch-size", type=int, help="index this many PDFs per pass, flushing to disk after each pass")
-    build.add_argument("--max-batches", type=int, help="stop after this many batches; run again to continue")
     run = sub.add_parser("run", help="the event-driven pipeline: Docling and LightRAG take turns on the GPU, each fed by a CPU stager")
-    run.add_argument("--only-from", type=Path, help="run only the PDFs listed in this batch file (from qa-batch)")
+    run.add_argument("--only-from", type=Path, help="run only the PDFs named in this JSON file (a list of names, or {\"pdfs\": [...]})")
     run.add_argument("--batch-size", type=int, default=10, help="PDFs per GPU batch, for both workers")
     run.add_argument("--device", default="cuda", choices=["cuda", "cpu"], help="where Docling runs (default: the GPU)")
     sub.add_parser("chat", help="ask questions of the built index")
     serve = sub.add_parser("serve", help="start the HTTP API")
-    serve.add_argument("--host", default="127.0.0.1")
-    serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--host", help="default: PARALLAX_API_HOST or 127.0.0.1")
+    serve.add_argument("--port", type=int, help="default: PARALLAX_API_PORT or 8000")
     sub.add_parser("doctor", help="check the setup")
     args = parser.parse_args(argv)
 
     settings = Settings.from_env(**({"data_dir": args.data_dir} if args.data_dir else {}))
     handlers = {"add": lambda: _add(settings, args.files), "status": lambda: _status(settings, args.verbose),
-                "qa-batch": lambda: _qa_batch(settings, args), "parse": lambda: asyncio.run(_parse(settings, args)), "build": lambda: asyncio.run(_build(settings, args)), "run": lambda: asyncio.run(_run(settings, args)), "chat": lambda: asyncio.run(_chat(settings)),
+                "parse": lambda: asyncio.run(_parse(settings, args)), "run": lambda: asyncio.run(_run(settings, args)), "chat": lambda: asyncio.run(_chat(settings)),
                 "serve": lambda: _serve(settings, args.host, args.port), "doctor": lambda: _doctor(settings)}
     return handlers[args.command]()
 
@@ -95,7 +84,7 @@ def _offline_statuses(settings: Settings) -> dict[str, str | None]:
     from parallax.corpus import Corpus
     path = settings.kg_dir / "kv_store_doc_status.json"
     known = {}
-    for attempt in range(3):                                   # LightRAG may be rewriting the file while a build runs
+    for attempt in range(3):                                   # LightRAG may be rewriting the file during ingest
         try:
             records = json.loads(path.read_text()).values() if path.exists() else []
             break
@@ -109,61 +98,39 @@ def _offline_statuses(settings: Settings) -> dict[str, str | None]:
 
 
 def _status(settings: Settings, verbose: bool = False) -> int:
-    from parallax.api.service import index_state
-    from parallax.rag.bm25 import Bm25Indexes
-    statuses = _offline_statuses(settings)
+    """What a server started now would find: searchable PDFs (in the KG ledger), parsed ones waiting for LightRAG, the rest."""
     from collections import Counter
-    done = sum(s == "processed" for s in statuses.values())
-    print(f"data dir: {settings.data_dir}\nindex:    {index_state(statuses)}   ({done}/{len(statuses)} PDFs indexed, "
-          f"bm25: {'built' if Bm25Indexes.from_settings(settings).exists() else 'not built'})")
-    print("          " + ", ".join(f"{n} {s or 'not indexed'}" for s, n in Counter(statuses.values()).most_common()))
+    from parallax.corpus import Corpus
     from parallax.parsing.feature_store import FeatureStore
+    from parallax.rag.bm25 import Bm25Indexes
     from parallax.rag.ledger import KgLedger
-    print(f"          feature DB: {len(FeatureStore(settings.features_dir))} PDFs with features | "
-          f"KG ledger: {len(KgLedger(settings.kg_dir).pdfs())} PDFs ingested")
-    if len(statuses) <= 20 or verbose:
-        for name, status in statuses.items():
-            if len(statuses) <= 20 or status:                   # with 799 PDFs, list only those already submitted
-                print(f"  {name:40s} {status or 'not indexed'}")
+    names = Corpus(settings.pdf_dir).names()
+    store, ledger = FeatureStore(settings.features_dir), KgLedger(settings.kg_dir)
+    searchable = set(ledger.pdfs())
+    parsed = {n for n in store.pdfs() if n not in searchable}
+    print(f"data dir: {settings.data_dir}\ncorpus:   {len(names)} PDFs: {sum(n in searchable for n in names)} searchable, "
+          f"{sum(n in parsed for n in names)} parsed (waiting for LightRAG), "
+          f"{sum(n not in searchable and n not in parsed for n in names)} not parsed; "
+          f"bm25: {'built' if Bm25Indexes.from_settings(settings).exists() else 'not built'}")
+    statuses = _offline_statuses(settings)
+    print("lightrag: " + ", ".join(f"{n} {s or 'not submitted'}" for s, n in Counter(statuses.values()).most_common()))
+    if len(names) <= 20 or verbose:
+        for name in names:
+            state = "searchable" if name in searchable else "parsed" if name in parsed else "not parsed"
+            if len(names) <= 20 or name in searchable or name in parsed:      # with 799 PDFs, list only those touched
+                print(f"  {name:40s} {state:12s} lightrag: {statuses.get(name) or '-'}")
     return 0
 
 
 def _batch_names(path: Path | None) -> list[str] | None:
-    """The PDF names in a batch file written by qa-batch, or None for 'every PDF'."""
+    """The PDF names in a JSON file (a list, or an object with a "pdfs" list), or None for 'every PDF'."""
     if path is None:
         return None
     try:
-        return list(json.loads(path.read_text())["pdfs"])
+        data = json.loads(path.read_text())
+        return [str(n) for n in (data["pdfs"] if isinstance(data, dict) else data)]
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise SystemExit(f"cannot read a PDF list from {path}: {type(e).__name__}: {e}")
-
-
-def _qa_batch(settings: Settings, args) -> int:
-    """Sample questions, find the PDFs that hold their gold evidence, and write the batch to a file. Loads no models."""
-    import pymupdf
-    from parallax.corpus import Corpus
-    from parallax.qa import QASet
-    qa_path = args.qa or settings.data_dir / "qa_dev.qaset.jsonl"
-    corpus = Corpus(settings.pdf_dir)
-    sample = QASet.load(qa_path).sample(args.n, args.seed, available=set(corpus.names()))
-    pdfs = sorted(sample.documents())
-
-    def pages(name: str) -> int:
-        with pymupdf.open(corpus.path(name)) as pdf:
-            return pdf.page_count
-    counts = {name: pages(name) for name in pdfs}
-    for q in sample:
-        gold = ", ".join(f"{e.document} p.{','.join(map(str, e.pages))}" for e in q.evidence)
-        print(f"{q.id:8s} [{q.hop_type}] {q.question[:110]}\n         gold: {gold}")
-    print(f"\n{len(sample)} questions need {len(pdfs)} PDFs, {sum(counts.values())} pages in total:")
-    print("  " + ", ".join(f"{n} ({counts[n]}p)" for n in pdfs))
-    out = args.out or settings.data_dir / f"batch_dev_n{args.n}_seed{args.seed}.json"
-    out.write_text(json.dumps({
-        "qa_file": str(qa_path), "seed": args.seed, "n": args.n, "pdfs": pdfs, "pages": counts,
-        "questions": [{"id": q.id, "question": q.question, "answers": q.answers,
-                       "evidence": [{"document": e.document, "pages": list(e.pages)} for e in q.evidence]} for q in sample]}, indent=2))
-    print(f"\nbatch written to {out}\nbuild it:  parallax --data-dir {settings.data_dir} build --only-from {out}")
-    return 0
 
 
 async def _parse(settings: Settings, args) -> int:
@@ -184,39 +151,6 @@ async def _parse(settings: Settings, args) -> int:
     report = await features.parse(corpus, wanted, on_progress=lambda line: print(f"[{time.time() - started:6.0f}s] {line}", flush=True))
     print(f"done: {report}")
     return 1 if report.failed else 0
-
-
-async def _build(settings: Settings, args) -> int:
-    _quiet()
-    from parallax.api.service import BUILDING, BUILT, PARTIAL, ParallaxService
-    names = _batch_names(args.only_from)
-    from parallax.corpus import Corpus
-    from parallax.parsing.features import DoclingFeatures
-    corpus = Corpus(settings.pdf_dir)
-    if not corpus.names():
-        print("the corpus is empty; add PDFs first: parallax add FILE...")
-        return 1
-    unparsed = DoclingFeatures(settings).missing(corpus, names)
-    service = ParallaxService(settings, parse=bool(unparsed))          # docling-serve only if some PDF has no features yet
-    print(f"starting models{' and docling (' + str(len(unparsed)) + ' PDFs not parsed yet)' if unparsed else ' (every PDF already has features: docling not needed)'} ...")
-    await service.start()
-    try:
-        status = await service.build_index(names, args.batch_size, args.max_batches)
-        last, started = "", time.time()
-        while status.state == BUILDING:
-            wanted = set(names) if names is not None else None
-            shown = [p for p in status.pdfs if wanted is None or p.name in wanted]
-            counts = ", ".join(f"{n} {s}" for s, n in sorted(_count(p.status or "queued" for p in shown).items()))
-            line = (f"batch {status.batch[0] + 1}/{status.batch[1]}  " if status.batch else "") + counts
-            if line != last:
-                print(f"[{time.time() - started:6.0f}s] {line}", flush=True)
-                last = line
-            await asyncio.sleep(10)
-            status = await service.status()
-        print(f"[{time.time() - started:6.0f}s] index: {status.state}" + (f"  ({status.error})" if status.error else ""))
-        return 0 if status.state in (BUILT, PARTIAL) else 1
-    finally:
-        await service.stop()
 
 
 async def _run(settings: Settings, args) -> int:
@@ -256,25 +190,18 @@ async def _run(settings: Settings, args) -> int:
         await engine.stop()
 
 
-def _count(items) -> dict:
-    out: dict = {}
-    for i in items:
-        out[i] = out.get(i, 0) + 1
-    return out
-
-
 async def _chat(settings: Settings) -> int:
     _quiet()
-    from parallax.api.service import ParallaxService, SEARCHABLE, index_state
-    state = index_state(_offline_statuses(settings))
-    if state not in SEARCHABLE:
-        print(f"the index is {state}; build it first: parallax build")
+    from parallax.api.service import ParallaxService
+    from parallax.rag.ledger import KgLedger
+    if not KgLedger(settings.kg_dir).pdfs():
+        print("no PDF is searchable yet; ingest some first: parallax run, or upload them to parallax serve")
         return 1
-    service = ParallaxService(settings)
+    service = ParallaxService(settings, ingest=False)
     print("loading the model ...")
     await service.start()
     try:
-        print("ask a question (empty line or /quit to leave)")
+        print(f"{len(service.searchable)} PDFs searchable. Ask a question (empty line or /quit to leave)")
         while True:
             try:
                 question = (await asyncio.to_thread(input, "\nyou> ")).strip()
@@ -282,7 +209,7 @@ async def _chat(settings: Settings) -> int:
                 break
             if not question or question in ("/quit", "/exit"):
                 break
-            retrieval, generation = await service.rag(question)
+            retrieval, generation = await service.answer(question)
             print(f"\n{generation.answer}\n\nsources:")
             for c in retrieval.chunks:
                 print(f"  - {c.evidence}")
@@ -291,11 +218,10 @@ async def _chat(settings: Settings) -> int:
     return 0
 
 
-def _serve(settings: Settings, host: str, port: int) -> int:
-    import uvicorn
-    from parallax.api.app import create_app
-    uvicorn.run(create_app(settings), host=host, port=port)       # one worker: LightRAG's stores live in this process
-    return 0
+def _serve(settings: Settings, host: str | None, port: int | None) -> int:
+    import dataclasses
+    from parallax.main import serve
+    return serve(dataclasses.replace(settings, **{k: v for k, v in (("api_host", host), ("api_port", port)) if v is not None}))
 
 
 def _doctor(settings: Settings) -> int:

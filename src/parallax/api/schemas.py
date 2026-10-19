@@ -13,14 +13,15 @@ Mode = Literal["mix", "local", "global", "hybrid", "naive"]
 class PdfOut(BaseModel):
     name: str
     size_bytes: int
-    status: str | None = Field(None, description="LightRAG's status for this PDF; null if it was never submitted")
-    indexed: bool
+    state: str = Field(description="queued | parsing | parsed | ingesting | searchable | failed")
+    searchable: bool = Field(description="fully ingested: in the knowledge graph, the chunk store and the search indexes")
+    error: str = Field("", description="why it failed, when state is failed")
 
 
 class IndexOut(BaseModel):
-    state: str = Field(description="empty | not_built | building | failed | partial | built")
+    state: str = Field(description="empty | ingesting | ready (every PDF searchable or failed)")
+    counts: dict[str, int] = Field(description="PDFs per state")
     pdfs: list[PdfOut]
-    error: str = ""
 
 
 class SearchIn(BaseModel):

@@ -1,0 +1,200 @@
+"""The backend with fakes for the engine, Docling and LightRAG: uploads ingest themselves, and only fully ingested PDFs answer."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+from dataclasses import dataclass
+
+import httpx
+import pytest
+
+from helpers import A_TEXT, B_TEXT, FakeEngine, FakeLlm, FakeRag, pdf_bytes
+from parallax.api.app import create_app
+from parallax.api.service import ParallaxService
+from parallax.rag.ledger import KgLedger
+
+
+async def until(cond, timeout=5.0):
+    async def poll():
+        while not cond():
+            await asyncio.sleep(0.005)
+    await asyncio.wait_for(poll(), timeout)
+
+
+class FakeStore:
+    def __init__(self):
+        self.data: dict[str, list[str]] = {}
+
+    def has(self, n): return n in self.data
+    def pdfs(self): return sorted(self.data)
+    def ids(self, n): return list(self.data[n])
+
+
+@dataclass
+class FakeParseReport:
+    failed: dict
+
+
+class FakeFeatures:
+    def __init__(self, bad=()):
+        self.store, self.bad = FakeStore(), set(bad)
+
+    async def parse(self, corpus, names, on_progress=lambda line: None):
+        failed = {}
+        for n in names:
+            if n in self.bad:
+                failed[n] = "corrupt PDF"
+            else:
+                self.store.data[n] = [f"{n}:000001"]
+        return FakeParseReport(failed)
+
+
+@dataclass
+class FakeResult:
+    name: str
+    status: str
+    error: str = ""
+
+
+class FakeIngestor:
+    """Records each PDF in the ledger once `gate` is open, like LightRAG finishing a batch."""
+    def __init__(self, store, ledger):
+        self.store, self.ledger, self.gate, self.calls = store, ledger, asyncio.Event(), []
+
+    async def ingest(self, corpus, names):
+        self.calls.append(list(names))
+        await self.gate.wait()
+        for n in names:
+            self.ledger.record(n, self.store.ids(n))
+        return type("R", (), {"results": [FakeResult(n, "processed") for n in names], "bm25": (1, 1)})()
+
+
+@pytest.fixture
+def backend(settings, index):
+    """A started service over the fake index (chunks for acme.pdf and beta.pdf), an HTTP client, and its fakes."""
+    rag = FakeRag()
+    rag.data_result = {"status": "success", "data": {
+        "chunks": [{"chunk_id": A_TEXT, "content": "Acme Corp is led by CEO Dana Whitfield."},
+                   {"chunk_id": B_TEXT, "content": "Beta Labs builds sensors."}],
+        "entities": [{"entity_name": "Acme Corp", "entity_type": "org", "description": "a company"},
+                     {"entity_name": "Beta Labs", "entity_type": "org", "description": "a lab"}],
+        "relationships": [{"src_id": "Acme Corp", "tgt_id": "Dana Whitfield", "description": "CEO", "keywords": "leads"}]}}
+    async def make(**kw):
+        features = FakeFeatures(kw.pop("bad", ()))
+        ledger = KgLedger(settings.kg_dir)
+        for name in kw.pop("ingested", ()):
+            features.store.data[name] = [f"{name}:000001"]
+            ledger.record(name, features.store.ids(name))
+        ingestor = FakeIngestor(features.store, ledger)
+        engine = FakeEngine(dataclasses.replace(settings, **kw), rag=rag, llm=FakeLlm("Dana Whitfield [1]"))
+        service = ParallaxService(engine.settings, engine=engine, features=features, ingestor=ingestor, poll=0.01)
+        await service.start()
+        client = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(service=service)), base_url="http://test")
+        return service, client, ingestor
+    return make
+
+
+async def upload(client, name, data=None):
+    return await client.post("/pdfs", files={"file": (name, data or pdf_bytes(name), "application/pdf")})
+
+
+async def stop(service, client):
+    await client.aclose()
+    await service.stop()
+
+
+async def test_an_upload_is_searchable_only_once_its_ingest_is_complete(backend):
+    service, client, ingestor = await backend()
+    try:
+        r = await upload(client, "acme.pdf")
+        assert r.status_code == 201 and r.json()["searchable"] is False
+        await until(lambda: ingestor.calls)                       # parsed, and LightRAG has started on it
+        assert (await client.get("/pdfs")).json()[0]["state"] == "ingesting"
+        r = await client.post("/search", json={"question": "who leads Acme?"})
+        assert r.status_code == 409 and r.json()["detail"]["state"] == "ingesting"
+        ingestor.gate.set()
+        await until(lambda: service.pdf_status("acme.pdf").searchable)
+        index = (await client.get("/index")).json()
+        assert index["state"] == "ready" and index["counts"] == {"searchable": 1}
+        r = await client.post("/search", json={"question": "who leads Acme?"})
+        assert r.status_code == 200 and r.json()["answer"] == "Dana Whitfield [1]"
+        assert [e["document"] for e in r.json()["evidence"]] == ["acme.pdf"]
+    finally:
+        await stop(service, client)
+
+
+async def test_results_from_pdfs_that_are_not_searchable_are_dropped(backend):
+    service, client, ingestor = await backend(ingested=["acme.pdf"])
+    service.corpus.add_bytes("acme.pdf", pdf_bytes("acme"))
+    service.corpus.add_bytes("beta.pdf", pdf_bytes("beta"))      # in the corpus and in LightRAG's stores, but not ingested yet
+    service.searchable = {"acme.pdf"}
+    try:
+        body = (await client.post("/retrieve", json={"question": "q", "include_images": False})).json()
+        assert [c["document"] for c in body["chunks"]] == ["acme.pdf"]
+        assert [e["name"] for e in body["entities"]] == ["Acme Corp"]          # Beta Labs is only in beta.pdf
+        assert [(x["src"], x["tgt"]) for x in body["relations"]] == [("Acme Corp", "Dana Whitfield")]
+    finally:
+        await stop(service, client)
+
+
+async def test_uploads_while_ingesting_are_queued_not_refused(backend):
+    service, client, ingestor = await backend()
+    try:
+        await upload(client, "acme.pdf")
+        await until(lambda: ingestor.calls)
+        r = await upload(client, "beta.pdf")
+        assert r.status_code == 201
+        assert service.pdf_status("beta.pdf").state in ("queued", "parsing", "parsed", "ingesting")
+        ingestor.gate.set()
+        await until(lambda: service.searchable == {"acme.pdf", "beta.pdf"})
+    finally:
+        await stop(service, client)
+
+
+async def test_a_restart_makes_the_ledger_searchable_and_queues_the_rest(backend, settings):
+    from parallax.corpus import Corpus
+    corpus = Corpus(settings.pdf_dir)
+    corpus.add_bytes("acme.pdf", pdf_bytes("acme"))
+    corpus.add_bytes("beta.pdf", pdf_bytes("beta"))
+    service, client, ingestor = await backend(ingested=["acme.pdf"])
+    try:
+        assert service.searchable == {"acme.pdf"}
+        assert (settings.bm25_dir).exists()                                    # rebuilt on start
+        await until(lambda: ingestor.calls)
+        assert ingestor.calls == [["beta.pdf"]]                                # only what was not ingested before
+        assert (await client.post("/search", json={"question": "q"})).status_code == 200
+    finally:
+        await stop(service, client)
+
+
+async def test_bad_uploads_and_failed_parses(backend):
+    service, client, ingestor = await backend(bad=["broken.pdf"])
+    try:
+        assert (await upload(client, "notes.txt", b"hello")).status_code == 422
+        assert (await upload(client, "acme.pdf")).status_code == 201
+        assert (await upload(client, "acme.pdf")).status_code == 409
+        await upload(client, "broken.pdf")
+        await until(lambda: service.pdf_status("broken.pdf").state == "failed")
+        assert service.pdf_status("broken.pdf").error == "corrupt PDF"
+    finally:
+        await stop(service, client)
+
+
+async def test_health_fails_when_the_llm_or_a_pipeline_task_is_down(backend):
+    service, client, ingestor = await backend()
+    try:
+        assert (await client.get("/health")).status_code == 200
+        service.engine.vllm.healthy = False
+        assert (await client.get("/health")).status_code == 503
+        service.engine.vllm.healthy = True
+        service.pipeline._tasks[0].cancel()
+        await asyncio.sleep(0.01)
+        assert (await client.get("/health")).status_code == 503
+    finally:
+        await stop(service, client)
+
+
+async def test_the_server_refuses_docling_on_the_gpu(backend):
+    with pytest.raises(ValueError, match="Docling must run on the CPU"):
+        await backend(docling_device="cuda")

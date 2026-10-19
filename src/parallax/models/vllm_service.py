@@ -25,11 +25,11 @@ import time
 import urllib.request
 from pathlib import Path
 
-from parallax.config import Settings
+from parallax.config import REPO_ROOT, Settings
 from parallax.models.pins import revision_of
 from parallax.parsing.docling_service import _die_with_parent
 
-REQUIREMENTS = Path(__file__).with_name("requirements-vllm.txt")         # shipped inside the package
+REQUIREMENTS = REPO_ROOT / "requirements-vllm.txt"         # install() is for source checkouts; the image builds this venv itself
 # FlashInfer's sampler is compiled on first use and needs CUDA headers the venv does not have; greedy decoding does not need it
 SERVER_ENV = {"VLLM_USE_FLASHINFER_SAMPLER": "0"}
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # the health check is always local

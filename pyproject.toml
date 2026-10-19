@@ -33,14 +33,12 @@ dev = ["pytest", "pytest-asyncio", "pytest-cov"]
 parallax = "parallax.cli:main"
 
 [tool.setuptools.packages.find]
+where = ["src"]
 include = ["parallax*"]
-
-[tool.setuptools.package-data]
-"parallax.parsing" = ["requirements-docling.txt"]
-"parallax.models" = ["pins.json", "requirements-vllm.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 asyncio_mode = "auto"
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore::UserWarning"]

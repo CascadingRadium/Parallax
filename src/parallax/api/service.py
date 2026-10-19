@@ -1,0 +1,188 @@
+"""ParallaxService: the backend behind the HTTP API, as plain async Python (the HTTP layer is a thin wrapper).
+
+    add_pdf(name, data)   put a PDF in the corpus and queue it for ingest; it becomes searchable on its own
+    status()              every PDF's state, and the index as a whole
+    search(question)      answer from the searchable PDFs, with the pages used
+    retrieve(question)    the same retrieval, without the answer
+
+While the service runs, the ingest pipeline runs with it (see parallax/pipeline): Docling parses on the CPU, LightRAG extracts
+the knowledge graph with the vLLM server, which stays up for both ingest and questions. A PDF moves through
+
+    queued -> parsing -> parsed -> ingesting -> searchable        (or failed, with the reason)
+
+and is searchable only once all of it is in: its chunks and graph in LightRAG's stores, its features recorded in the KG
+ledger, the BM25 indexes rebuilt and the provenance tables reloaded. Retrieval may also reach a PDF that is half-way through
+LightRAG, since LightRAG has no document filter; anything from such a PDF is dropped from the results.
+
+On start, the PDFs already in the ledger are searchable, every corpus PDF without features is queued, and the pipeline picks up
+parsed PDFs that never made it into the graph, so a restart continues where the last run stopped.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from parallax.config import Settings
+from parallax.corpus import Corpus, pdf_name
+from parallax.parsing.features import DoclingFeatures
+from parallax.pipeline import Gpu, Pipeline
+from parallax.rag.bm25 import Bm25Indexes
+from parallax.rag.engine import RagEngine
+from parallax.rag.generator import Generation, Generator
+from parallax.rag.ingest import Ingestor
+from parallax.rag.provenance import Provenance
+from parallax.rag.retriever import LightRagRetriever, Retrieval
+
+QUEUED, PARSING, PARSED, INGESTING, SEARCHABLE, FAILED = "queued", "parsing", "parsed", "ingesting", "searchable", "failed"
+EMPTY, READY = "empty", "ready"
+
+
+class NothingSearchable(Exception):
+    def __init__(self, state: str):
+        super().__init__(f"no PDF is searchable yet (index: {state})")
+        self.state = state
+
+
+class PdfExists(Exception):
+    pass
+
+
+@dataclass
+class PdfStatus:
+    name: str
+    size_bytes: int
+    state: str
+    error: str = ""
+
+    @property
+    def searchable(self) -> bool:
+        return self.state == SEARCHABLE
+
+
+@dataclass
+class IndexStatus:
+    state: str                                          # empty | ingesting | ready
+    pdfs: list[PdfStatus] = field(default_factory=list)
+
+    @property
+    def counts(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for p in self.pdfs:
+            out[p.state] = out.get(p.state, 0) + 1
+        return out
+
+
+class ParallaxService:
+    def __init__(self, settings: Settings | None = None, ingest: bool = True, engine: RagEngine | None = None,
+                 features: DoclingFeatures | None = None, ingestor: Ingestor | None = None, poll: float = 1.0):
+        """`ingest=False`: questions only, no pipeline (`parallax chat`). `engine`, `features`, `ingestor`: for tests."""
+        self.settings = settings or Settings.from_env()
+        self.corpus = Corpus(self.settings.pdf_dir)
+        self.ingest = ingest
+        self.engine = engine or RagEngine(self.settings, parse=False)       # vLLM up for the service's life; docling-serve is the pipeline's
+        self.features = features or DoclingFeatures(self.settings, service=self.engine.docling)
+        self.ingestor = ingestor or Ingestor(self.engine)
+        self.ledger = self.ingestor.ledger
+        self.pipeline = Pipeline(self.corpus, self.features, self.ingestor, gpu=Gpu(), docling_gpu=Gpu(),
+                                 service=self.engine.docling if engine is None else None,
+                                 docling_batch=self.settings.ingest_batch, rag_batch=self.settings.ingest_batch, poll=poll,
+                                 on_ingested=self._promote)
+        self.searchable: set[str] = set()
+        self._provenance: Provenance | None = None
+
+    # -- lifecycle ----------------------------------------------------------------------------------------------
+
+    async def start(self) -> "ParallaxService":
+        if self.ingest and self.settings.docling_device != "cpu":
+            raise ValueError("the server keeps the vLLM server on the GPU, so Docling must run on the CPU "
+                             "(PARALLAX_DOCLING_DEVICE=cpu); use `parallax run` for GPU turn-taking ingest")
+        await self.engine.start()
+        try:
+            ingested = [n for n in self.ledger.pdfs() if n in self.corpus]
+            if ingested:                                            # a crash between the ledger and BM25 must not leave BM25 stale
+                await asyncio.to_thread(Bm25Indexes.build, self.settings.kg_dir, self.settings.bm25_dir)
+            self._provenance = await asyncio.to_thread(Provenance.from_settings, self.settings)
+            self.searchable = set(ingested)
+            if self.ingest:
+                await self.pipeline.start()
+                self.pipeline.submit([n for n in self.corpus.names() if not self.features.store.has(n)])
+        except BaseException:
+            await self.stop()
+            raise
+        return self
+
+    async def stop(self) -> None:
+        try:
+            await self.pipeline.stop()
+        finally:
+            await self.engine.stop()
+
+    @property
+    def alive(self) -> bool:
+        """The LLM server answers and, when ingesting, the pipeline's tasks are all running."""
+        return self.engine.vllm.is_healthy() and (not self.ingest or self.pipeline.alive)
+
+    # -- add a pdf ----------------------------------------------------------------------------------------------
+
+    def add_pdf(self, filename: str, data: bytes) -> str:
+        """Store a PDF in the corpus and queue it for ingest; returns its stored name. Raises ValueError if it is not a PDF
+        and PdfExists if a PDF with that name is already there."""
+        name = pdf_name(Path(filename).name)                         # a bare name ending in .pdf; ValueError otherwise
+        if name in self.corpus:
+            raise PdfExists(name)
+        name = self.corpus.add_bytes(name, data)
+        if self.ingest:
+            self.pipeline.submit([name])
+        return name
+
+    # -- status -------------------------------------------------------------------------------------------------
+
+    def pdf_status(self, name: str) -> PdfStatus:
+        size = self.corpus.path(name).stat().st_size
+        if name in self.searchable:
+            return PdfStatus(name, size, SEARCHABLE)
+        state = self.pipeline.state_of(name) or QUEUED
+        return PdfStatus(name, size, state, self.pipeline.failed.get(name, "") if state == FAILED else "")
+
+    def status(self) -> IndexStatus:
+        pdfs = [self.pdf_status(n) for n in self.corpus.names()]
+        if not pdfs:
+            return IndexStatus(EMPTY)
+        busy = any(p.state not in (SEARCHABLE, FAILED) for p in pdfs)
+        return IndexStatus("ingesting" if busy else READY, pdfs)
+
+    async def _promote(self, names: list[str]) -> None:
+        """Called by the pipeline after a LightRAG batch (ledger written, BM25 rebuilt) and before its next one: reload the
+        provenance tables, then let questions reach these PDFs."""
+        self._provenance = await asyncio.to_thread(Provenance.from_settings, self.settings)
+        self.searchable.update(n for n in names if n in self.corpus)
+
+    # -- questions ----------------------------------------------------------------------------------------------
+
+    @property
+    def provenance(self) -> Provenance:
+        assert self._provenance is not None, "start the service first"
+        return self._provenance
+
+    async def retrieve(self, question: str, mode: str = "mix") -> Retrieval:
+        """Entities, relations and chunks with their PDF pages, from searchable PDFs only. No generation."""
+        if not self.searchable:
+            raise NothingSearchable(self.status().state)
+        prov, allowed = self.provenance, set(self.searchable)
+        r = await LightRagRetriever(self.engine, prov, mode).retrieve(question)
+
+        def reachable(chunk_ids: list[str]) -> bool:
+            return any(prov.document_of_chunk(c) in allowed for c in chunk_ids)
+        return dataclasses.replace(
+            r, chunks=[c for c in r.chunks if c.evidence.document in allowed],
+            entities=[e for e in r.entities if reachable(prov.chunks_of_entity(e.name))],
+            relations=[x for x in r.relations if reachable(prov.chunks_of_relation(x.src, x.tgt))])
+
+    async def answer(self, question: str, mode: str = "mix") -> tuple[Retrieval, Generation]:
+        """Retrieval, then the LLM answers from the retrieval output and the question."""
+        retrieval = await self.retrieve(question, mode)
+        generator = Generator(self.engine.llm, self.settings.context_tokens, self.settings.llm_max_new_tokens)
+        return retrieval, await generator.generate(retrieval)

@@ -9,7 +9,7 @@ services:
       - parallax-data:/data          # your PDFs (pdfs/) and the index (index/)
       - parallax-models:/models      # the Hugging Face cache (HF_HOME); seeded from the image, so downloads happen once
     environment:
-      PARALLAX_DOCLING_DEVICE: cpu   # cpu keeps ~2 GB of VRAM free for the model; "cuda" needs DOCLING_TORCH_INDEX=cu130 at build
+      PARALLAX_DOCLING_DEVICE: cpu   # the server keeps vLLM on the GPU, so Docling parses on the CPU, alongside it
       # PARALLAX_EMBED_DEVICE: cpu
       # HF_HUB_OFFLINE: "1"          # nothing is fetched at run time; every model comes from the pinned cache
     deploy:
@@ -20,6 +20,7 @@ services:
               count: 1
               capabilities: [gpu]
     restart: unless-stopped
+    stop_grace_period: 2m            # shutdown flushes LightRAG's stores and stops vLLM; a SIGKILL mid-flush corrupts the KG
 volumes:
   parallax-data:
   parallax-models:

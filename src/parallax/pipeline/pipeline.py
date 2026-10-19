@@ -7,6 +7,9 @@
 
 The CPU parts only move names between staging areas. The feature DB and the ledger are the source of truth, so a crash loses no
 state: the pump re-derives "parsed but not ingested" from them on the next start.
+
+By default both workers share one GPU lock. The API server gives Docling its own lock instead (Docling runs on the CPU there,
+next to a vLLM server that stays up), so parsing and ingesting run side by side.
 """
 
 from __future__ import annotations
@@ -37,20 +40,24 @@ class Pipeline:
     def __init__(self, corpus: Corpus, features: DoclingFeatures, ingestor: Ingestor, gpu: Gpu | None = None,
                  service: DoclingService | None = None, attach: Callable[[], Awaitable[None]] | None = None,
                  detach: Callable[[], Awaitable[None]] | None = None, docling_batch: int = 10, rag_batch: int = 10, poll: float = 1.0,
-                 on_event: Callable[[str], None] = lambda line: None):
+                 on_event: Callable[[str], None] = lambda line: None, docling_gpu: Gpu | None = None,
+                 on_ingested: Callable[[list[str]], Awaitable[None]] | None = None):
         """The lock covers the GPU's memory, not just its compute: each worker brings its models onto the GPU when it takes
         the lock and takes them off when it lets go.
         `service`: docling-serve, started when the Docling worker takes the GPU and stopped when it lets go.
-        `attach` / `detach`: bring LightRAG's GPU process up / take it down, around its turn."""
+        `attach` / `detach`: bring LightRAG's GPU process up / take it down, around its turn.
+        `docling_gpu`: the Docling worker's lock, if it is not the shared GPU (Docling on the CPU).
+        `on_ingested`: awaited after each LightRAG batch with the PDFs now fully in the KG (ledger written, BM25 rebuilt),
+        before the worker starts its next batch, so nothing writes the KG files while it runs."""
         self.corpus, self.features, self.ingestor = corpus, features, ingestor
         self.store: FeatureStore = features.store
         self.ledger: KgLedger = ingestor.ledger
         self.gpu = gpu or Gpu.instance()
-        self.poll, self.on_event = poll, on_event
+        self.poll, self.on_event, self.on_ingested = poll, on_event, on_ingested
         self.docling_staging, self.rag_staging = Staging(), Staging()
         self.failed: dict[str, str] = {}                           # name -> error; not retried in this run
         self._changed = asyncio.Event()                            # the feature DB changed: the pump should look
-        self.docling = GpuWorker("docling", self.gpu, self.docling_staging, self._parse, docling_batch,
+        self.docling = GpuWorker("docling", docling_gpu or self.gpu, self.docling_staging, self._parse, docling_batch,
                                  open=self._open_service if service else None, close=self._close_service if service else None,
                                  on_error=self._error)
         self.lightrag = GpuWorker("lightrag", self.gpu, self.rag_staging, self._ingest, rag_batch,
@@ -116,6 +123,9 @@ class Pipeline:
                 self.failed[r.name] = f"{r.status}: {r.error}" if r.error else r.status
         if report.bm25:
             self.on_event(f"bm25 rebuilt: {report.bm25[0]} entities, {report.bm25[1]} relations")
+        done = [r.name for r in report.results if r.status == PROCESSED]
+        if done and self.on_ingested:
+            await self.on_ingested(done)
 
     def _error(self, batch: list[str], e: Exception) -> None:
         for name in batch:
@@ -161,6 +171,23 @@ class Pipeline:
 
     async def __aexit__(self, *exc) -> None:
         await self.stop()
+
+    def state_of(self, name: str) -> str | None:
+        """Where a PDF is in the pipeline: failed, parsing, ingesting, parsed (waiting for LightRAG), or None (not here, or done)."""
+        if name in self.failed:
+            return "failed"
+        if name in self.docling_staging:
+            return "parsing"
+        if name in self.rag_staging:
+            return "ingesting"
+        if self.store.has(name) and self.ledger.pending(self.store.ids(name)):
+            return "parsed"
+        return None
+
+    @property
+    def alive(self) -> bool:
+        """The pump and both workers are running (they only stop when cancelled or crashed)."""
+        return bool(self._tasks) and not any(t.done() for t in self._tasks)
 
     @property
     def idle(self) -> bool:

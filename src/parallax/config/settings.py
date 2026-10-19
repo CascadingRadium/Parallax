@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 ENV_PREFIX = "PARALLAX_"
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[3]                # src/parallax/config/settings.py -> the checkout
 
 
 def _default_venv(name: str) -> Path:
@@ -36,9 +36,13 @@ class Settings:
     # Storage
     data_dir: Path = Path.home() / "parallax_data"   # your PDFs: <data_dir>/pdfs (never modified); LightRAG's own files: <data_dir>/index
 
+    # HTTP API (parallax serve / python -m parallax.main)
+    api_host: str = "127.0.0.1"                      # the Docker image sets 0.0.0.0
+    api_port: int = 8000
+
     # Language / vision model: Qwen3.5-9B, 4-bit AWQ, served by vLLM in its own process (OpenAI-compatible API)
     llm_id: str = "cyankiwi/Qwen3.5-9B-AWQ-4bit"
-    llm_revision: str | None = None                  # None: the commit pinned in models/pins.json (if this repo is pinned)
+    llm_revision: str | None = None                  # None: the commit pinned in pins.json (if this repo is pinned)
     llm_host: str = "127.0.0.1"
     llm_port: int = 8100
     llm_served_name: str = "qwen"                    # the model name the server answers to
@@ -75,6 +79,7 @@ class Settings:
     process_options: str = "ite"                     # LightRAG per-document flags: i=images t=tables e=equations
     llm_max_async: int = 8                           # concurrent LLM calls; matches llm_max_seqs (more would only queue)
     max_parallel_docs: int = 2                       # PDFs LightRAG processes at once, so a small PDF does not leave LLM slots idle
+    ingest_batch: int = 10                           # PDFs per pipeline batch, for Docling and for LightRAG
     context_tokens: int = 8000                       # token budget for the retrieval output placed in the RAG prompt
     llm_timeout: int = 900                           # seconds per LLM call, queue wait included (LightRAG's default is 240)
 
@@ -118,7 +123,7 @@ class Settings:
 
     def __post_init__(self):
         for name in ("llm_max_new_tokens", "llm_max_seqs", "llm_max_model_len", "llm_max_batched_tokens", "llm_max_async",
-                     "max_parallel_docs"):
+                     "max_parallel_docs", "ingest_batch"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
         if self.llm_max_new_tokens >= self.llm_max_model_len:

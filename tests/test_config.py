@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-import parallax.config as config
+import parallax.config.settings as config
 from parallax.config import Settings
 
 

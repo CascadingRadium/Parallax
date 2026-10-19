@@ -17,9 +17,9 @@ import time
 import urllib.request
 from pathlib import Path
 
-from parallax.config import Settings
+from parallax.config import REPO_ROOT, Settings
 
-REQUIREMENTS = Path(__file__).with_name("requirements-docling.txt")      # shipped inside the package
+REQUIREMENTS = REPO_ROOT / "requirements-docling.txt"      # install() is for source checkouts; the image builds this venv itself
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # the health check is always local
 
 

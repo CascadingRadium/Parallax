@@ -23,25 +23,25 @@ RUN pip install -r /tmp/requirements.txt
 ARG DOCLING_TORCH_INDEX=https://download.pytorch.org/whl/cpu
 RUN uv venv --python 3.13 --seed /opt/docling-venv \
  && /opt/docling-venv/bin/pip install torch==2.14.1 torchvision --index-url ${DOCLING_TORCH_INDEX}
-COPY parallax/parsing/requirements-docling.txt /tmp/requirements-docling.txt
+COPY requirements-docling.txt /tmp/requirements-docling.txt
 RUN /opt/docling-venv/bin/pip install -r /tmp/requirements-docling.txt
 
 # vLLM in its own environment: it serves Qwen3.5-9B (4-bit AWQ) over an OpenAI-compatible API and pins its own torch
 # (2.13.0, CUDA 13.0) and transformers, so it cannot share the main environment. Prebuilt wheels; nothing is compiled.
 RUN uv venv --python 3.13 --seed /opt/vllm-venv
-COPY parallax/models/requirements-vllm.txt /tmp/requirements-vllm.txt
+COPY requirements-vllm.txt /tmp/requirements-vllm.txt
 RUN /opt/vllm-venv/bin/pip install -r /tmp/requirements-vllm.txt
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# models: every Hugging Face model the pipeline needs, at the commits pinned in parallax/models/pins.json, downloaded into
+# models: every Hugging Face model the pipeline needs, at the commits pinned in pins.json, downloaded into
 # the normal Hugging Face cache (Qwen3.5-9B 4-bit AWQ for vLLM, ~8.4 GB; the embedder; Docling's layout and table models). OCR needs no download: its
 # models ship inside the rapidocr pip package.
 # ---------------------------------------------------------------------------------------------------------------------
 FROM deps AS models
 ARG BAKE_MODELS=true
 ENV HF_HOME=/models/hf
-COPY parallax/models/pins.json /tmp/pins.json
+COPY pins.json /tmp/pins.json
 COPY docker/download_models.py /tmp/download_models.py
 # Needs only what the deps stage already has: Python, huggingface_hub (+ hf-xet, its fast transfer client), CA certificates and
 # network access. For a gated or private model, pass a token without leaving it in the image:
@@ -58,9 +58,9 @@ RUN --mount=type=secret,id=hf_token,required=false \
 # wheel: build the parallax wheel from source and install it into the main environment (the only stage code changes touch)
 # ---------------------------------------------------------------------------------------------------------------------
 FROM deps AS wheel
-COPY pyproject.toml /src/pyproject.toml
-COPY parallax /src/parallax
-RUN pip wheel /src --no-deps -w /wheels && pip install --no-deps /wheels/parallax-*.whl
+COPY pyproject.toml /build/pyproject.toml
+COPY src /build/src
+RUN pip wheel /build --no-deps -w /wheels && pip install --no-deps /wheels/parallax-*.whl
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -80,16 +80,19 @@ COPY --from=wheel /opt/venv /opt/venv
 COPY --from=deps /opt/docling-venv /opt/docling-venv
 COPY --from=deps /opt/vllm-venv /opt/vllm-venv
 COPY --from=models --chown=parallax:parallax /models /models
-COPY docker/gpu_check.py docker/entrypoint.sh /opt/parallax/
+COPY pins.json docker/gpu_check.py docker/entrypoint.sh /opt/parallax/
 
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PARALLAX_DATA_DIR=/data \
     PARALLAX_DOCLING_VENV=/opt/docling-venv \
     PARALLAX_VLLM_VENV=/opt/vllm-venv \
+    PARALLAX_PINS=/opt/parallax/pins.json \
+    PARALLAX_API_HOST=0.0.0.0 \
+    PARALLAX_DOCLING_DEVICE=cpu \
     HF_HOME=/models/hf
 
-RUN parallax --help > /dev/null && python -c "import parallax.api.app, lightrag, docling" \
+RUN parallax --help > /dev/null && python -c "import parallax.main, lightrag, docling" \
  && /opt/vllm-venv/bin/python -c "import vllm"
 
 USER parallax
@@ -104,4 +107,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=900s --retries=3 \
 # entrypoint.sh exits 1 unless a CUDA GPU is usable (docker run --gpus all); `docker build` cannot see a GPU, so build with
 # docker/build.sh, which fails the build when the host or the finished image has no usable GPU
 ENTRYPOINT ["tini", "--", "/opt/parallax/entrypoint.sh"]
-CMD ["parallax", "serve", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["python", "-m", "parallax.main"]

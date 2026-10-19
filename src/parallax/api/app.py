@@ -1,20 +1,20 @@
-"""The HTTP API (FastAPI): add a PDF, build the index, search.
+"""The HTTP API (FastAPI): upload PDFs, they ingest themselves, ask questions.
 
-    GET  /health        liveness (models loaded, docling-serve up)
-    POST /pdfs          upload a PDF into the corpus                       201
-    GET  /pdfs          the corpus, with each PDF's index status
-    POST /index/build   run docling -> LightRAG chunks -> KG over every PDF in the corpus, in the background   202
-    GET  /index         the index state and per-PDF status (poll this while building)
-    POST /search        LightRAG's own retrieval + generation (its prompt); evidence with pages     409 unless built or partial
-    POST /retrieve      retrieval only: entities, relations, chunks with pages (no generation)      409 until built
-    POST /rag           retrieval, then the LLM answers from the retrieval output + the question       409 until built
+    GET  /health        200 while the LLM server answers and the ingest pipeline runs; 503 otherwise (restart the container)
+    POST /pdfs          upload a PDF; it is queued for ingest at once                                201
+    GET  /pdfs          the corpus, each PDF with its state (queued ... searchable, or failed)
+    GET  /index         the index state, PDFs per state, and every PDF
+    POST /search        answer + the pages it came from, over the searchable PDFs                    409 until one is searchable
+    POST /retrieve      retrieval only: entities, relations, chunks with pages (no generation)      409 until one is searchable
+    POST /rag           the answer and the full retrieval it was made from                          409 until one is searchable
 
-The embedder, LightRAG and docling-serve start with the server and stop with it; the LLM is the vLLM server (its own process).
-Run:  python -m parallax.api   (or: uvicorn "parallax.api.app:create_app" --factory)
+The service (LightRAG, the embedder, the vLLM server, the ingest pipeline) starts with the app and stops with it.
+Run:  python -m parallax.main   (or: parallax serve)
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from contextlib import asynccontextmanager
 
@@ -22,15 +22,15 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 
 from parallax.api.schemas import (ChunkOut, EntityOut, EvidenceOut, ImageOut, IndexOut, NotReadyOut, PdfOut, RagIn, RagOut,
                                   RelationOut, RetrieveIn, RetrieveOut, SearchIn, SearchOut, TableOut)
-from parallax.api.service import IndexNotReady, IndexStatus, ParallaxService, PdfExists
+from parallax.api.service import NothingSearchable, ParallaxService, PdfExists, PdfStatus
 from parallax.config import Settings
 from parallax.rag.retriever import Retrieval
 
 EXCERPT_CHARS = 200
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    service = ParallaxService(settings)
+def create_app(settings: Settings | None = None, service: ParallaxService | None = None) -> FastAPI:
+    service = service or ParallaxService(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -43,15 +43,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="Parallax", lifespan=lifespan)
 
-    def index_out(s: IndexStatus) -> IndexOut:
-        return IndexOut(state=s.state, error=s.error,
-                        pdfs=[PdfOut(name=p.name, size_bytes=p.size_bytes, status=p.status, indexed=p.indexed) for p in s.pdfs])
+    def pdf_out(p: PdfStatus) -> PdfOut:
+        return PdfOut(name=p.name, size_bytes=p.size_bytes, state=p.state, searchable=p.searchable, error=p.error)
+
+    def not_ready(e: NothingSearchable) -> HTTPException:
+        return HTTPException(409, detail={"state": e.state, "message": str(e)})
 
     @app.get("/health")
     async def health() -> dict:
-        """Liveness for load balancers and the Docker healthcheck: the models are loaded and docling-serve answers."""
-        if not service.engine.docling.is_healthy():
-            raise HTTPException(503, "docling-serve is not responding")
+        """Liveness for the Docker healthcheck: the vLLM server answers and the pump and both workers are running."""
+        if not await asyncio.to_thread(lambda: service.alive):
+            raise HTTPException(503, "the LLM server or the ingest pipeline is down")
         return {"status": "ok"}
 
     @app.post("/pdfs", response_model=PdfOut, status_code=201)
@@ -62,41 +64,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(422, str(e))
         except PdfExists as e:
             raise HTTPException(409, f"{e} is already in the corpus")
-        except IndexNotReady:
-            raise HTTPException(409, "a build is running; add PDFs after it finishes")
-        pdf = next(p for p in (await service.status()).pdfs if p.name == name)
-        return PdfOut(name=pdf.name, size_bytes=pdf.size_bytes, status=pdf.status, indexed=pdf.indexed)
+        return pdf_out(service.pdf_status(name))
 
     @app.get("/pdfs", response_model=list[PdfOut])
     async def list_pdfs() -> list[PdfOut]:
-        return index_out(await service.status()).pdfs
-
-    @app.post("/index/build", response_model=IndexOut, status_code=202)
-    async def build_index() -> IndexOut:
-        if not service.corpus.names():
-            raise HTTPException(409, "the corpus is empty; add a PDF first")
-        return index_out(await service.build_index())
+        return [pdf_out(p) for p in service.status().pdfs]
 
     @app.get("/index", response_model=IndexOut)
     async def index_status() -> IndexOut:
-        return index_out(await service.status())
+        s = service.status()
+        return IndexOut(state=s.state, counts=s.counts, pdfs=[pdf_out(p) for p in s.pdfs])
 
     @app.post("/search", response_model=SearchOut, responses={409: {"model": NotReadyOut}})
     async def search(body: SearchIn) -> SearchOut:
+        """The answer and the evidence it came from (PDF, pages, an excerpt of each chunk)."""
         try:
-            answer = await service.search(body.question, body.mode)
-        except IndexNotReady as e:
-            raise HTTPException(409, detail={"state": e.state, "message": str(e)})
-        prov = service.provenance()
+            retrieval, generation = await service.answer(body.question, body.mode)
+        except NothingSearchable as e:
+            raise not_ready(e)
         return SearchOut(
-            answer=answer.text, entities=answer.entities, relations=answer.relations,
-            evidence=[EvidenceOut(document=e.document, pages=list(e.pages), chunk_id=e.chunk_id, kind=e.kind,
-                                  excerpt=" ".join((prov.chunk(e.chunk_id).text if prov.chunk(e.chunk_id) else "").split())[:EXCERPT_CHARS])
-                      for e in answer.evidence])
+            answer=generation.answer, entities=[e.name for e in retrieval.entities],
+            relations=[(x.src, x.tgt) for x in retrieval.relations],
+            evidence=[EvidenceOut(document=c.evidence.document, pages=list(c.evidence.pages), chunk_id=c.chunk_id,
+                                  kind=c.evidence.kind, excerpt=" ".join(c.text.split())[:EXCERPT_CHARS])
+                      for c in retrieval.chunks])
 
     def chunk_out(c, include_images: bool) -> ChunkOut:
         """A retrieved chunk with its actual content (table rows, image) from the sidecar, and its PDF and pages."""
-        content = service.provenance().content_of_chunk(c.chunk_id)
+        content = service.provenance.content_of_chunk(c.chunk_id)
         out = ChunkOut(chunk_id=c.chunk_id, document=c.evidence.document, pages=list(c.evidence.pages),
                        kind=c.evidence.kind, text=c.text)
         if content is not None:
@@ -119,16 +114,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Retrieval only: entities, relations and chunks (with PDF pages). Nothing is generated."""
         try:
             return retrieve_out(await service.retrieve(body.question, body.mode), body.include_images)
-        except IndexNotReady as e:
-            raise HTTPException(409, detail={"state": e.state, "message": str(e)})
+        except NothingSearchable as e:
+            raise not_ready(e)
 
     @app.post("/rag", response_model=RagOut, responses={409: {"model": NotReadyOut}})
     async def rag(body: RagIn) -> RagOut:
         """Retrieval, then the LLM answers from a prompt made of the retrieval output and the question."""
         try:
-            retrieval, generation = await service.rag(body.question, body.mode)
-        except IndexNotReady as e:
-            raise HTTPException(409, detail={"state": e.state, "message": str(e)})
+            retrieval, generation = await service.answer(body.question, body.mode)
+        except NothingSearchable as e:
+            raise not_ready(e)
         return RagOut(answer=generation.answer, retrieval=retrieve_out(retrieval, body.include_images),
                       prompt=generation.prompt if body.return_prompt else None)
 

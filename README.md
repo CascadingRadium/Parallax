@@ -5,60 +5,18 @@
 ![vLLM](https://img.shields.io/badge/serving-vLLM-6E56CF)
 ![Status](https://img.shields.io/badge/status-research%20prototype-orange)
 
-A chatbot for a pile of PDFs. Drop the PDFs in, and Parallax reads every page,
-links what it finds into one knowledge graph, and answers questions that need
-several pages or several documents, whether the answer is in text, a table,
-a chart or an image. Every answer comes with the pages it used, and it gets
-better the more you feed it.
+Chat with your PDFs. Ask a question, get the answer and the pages it came from,
+even when it's spread across many pages and many files.
 
 ## Features
 
-- **Just add PDFs:** reports, scans, slides and forms, with no cleanup or
-  conversion first
-- **Multimodal:** tables, charts, figures and images are first-class. They are
-  parsed, linked into the graph, and read by a vision-language model at answer
-  time, so "what was Q3 revenue in the chart on page 12?" just works
-- **One knowledge graph across everything:** entities and relations from all
-  your PDFs land in one graph, so a fact on page 3 of one file connects to a
-  fact on page 40 of another
-- **Multi-hop answers:** retrieval walks the graph hop by hop, following the
-  links a question needs across pages and documents instead of guessing from
-  one similarity search
-- **Cited answers:** every answer points back to the PDF and page it came from
-- **Learns as it grows:** a cross-encoder scores each hop of the walk. It is
-  retrained in the background on what has been ingested, so answers get sharper
-  as more PDFs come in
-- **Runs on one GPU:** a 4-bit Qwen3.5-9B on vLLM. Parsing, graph building and
-  training take turns on the card, so a single 12 GB GPU is enough
-- **Ingest that never stops:** an event-driven pipeline queues new PDFs, batches
-  them through each stage and resumes where it left off after a restart
-
-## How it works
-
-**Ingest:** every PDF becomes pages, text, tables and figures, then entities
-and relations in one shared graph.
-
-```text
-PDFs ──► Docling ──► feature DB ──► Qwen3.5-9B extraction ──► knowledge graph
-         layout,      text, tables,   entities & relations       + chunks, figures, BM25,
-         tables, OCR  charts, images  from text and visuals        vectors, page provenance
-```
-
-**Answer:** the question seeds a walk through the graph, the cross-encoder
-picks which links to follow, and the model answers from the pages it reached.
-
-```text
-question ──► seed entities ──► graph walk ──────────► evidence ──────────► answer
-             BM25 + dense      cross-encoder scores    text, tables and     Qwen3.5-9B (vision),
-                               every hop, beam search  page images          cited by PDF and page
-```
-
-**Learn:** the model's own judgments about which hops matter become training
-data, and the cross-encoder is retrained whenever enough new material has
-arrived.
-
-One GPU, strict turns: Docling, vLLM and training never share the card. Each
-one owns all of it for its turn, then hands it over.
+- **Drop in any PDF:** reports, scans, slides and forms
+- **Reads everything:** text, tables, charts and images
+- **Connects the dots:** answers that span pages and documents
+- **Shows its sources:** every answer cites the PDF and page
+- **Gets smarter over time:** the more you add, the better it answers
+- **Always on:** upload a PDF and it's searchable in minutes
+- **Runs on one GPU:** a single 12 GB card is enough
 
 ## Quick start
 
@@ -68,6 +26,8 @@ Docker and the NVIDIA Container Toolkit.
 ```bash
 docker/build.sh            # fails outright if no usable GPU is found
 docker compose up          # API on http://localhost:8000
+curl -F file=@Earnings_Report.pdf localhost:8000/pdfs
+curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' localhost:8000/search
 ```
 
 Or run it locally:
@@ -75,38 +35,46 @@ Or run it locally:
 ```bash
 pip install -e .
 parallax doctor                       # checks the GPU, the models and the vLLM / Docling environments
-parallax add ~/papers/*.pdf           # put PDFs in the corpus
-parallax run                          # parse + build the knowledge graph
-parallax chat                         # ask away
+parallax add Earnings_Report.pdf      # add a PDF
+parallax serve                        # start the backend; added and uploaded PDFs are ingested automatically
+parallax chat                         # or ask from the terminal
 ```
 
 ### HTTP API
 
 ```text
 POST /pdfs          upload a PDF; it is ingested in the background
-GET  /pdfs          the corpus, with each PDF's ingest status
-GET  /index         ingest progress and reranker version
-POST /search        answer + cited pages + the graph path it followed
+GET  /pdfs          every PDF and its state: queued, parsing, ingesting, searchable or failed
+GET  /index         ingest progress
+POST /search        the answer and the pages it came from
+POST /retrieve      the matching passages, tables and images, without an answer
+GET  /health        200 while the backend is up
 ```
 
 ## Repository layout
 
 ```text
-parallax/
+src/parallax/
+├── main.py     the backend: the HTTP API, serving until stopped
+├── cli/        parallax add | run | chat | serve | status | doctor
+├── config/     Settings: paths, models, endpoints, PARALLAX_* overrides
+├── corpus/     the folder of PDFs the index is built from
 ├── parsing/    Docling service, page features (text, tables, figures), feature DB
 ├── pipeline/   GPU lock, staging areas, workers: the event-driven ingest
-├── models/     vLLM server, LLM client, embedder, cross-encoder, pinned model revisions
+├── models/     vLLM server, LLM client, embedder, cross-encoder
 ├── rag/        LightRAG engine, provenance (chunk → PDF page), BM25, graph walk, generator
 ├── learning/   hop judgments → training data → background cross-encoder retraining
-├── api/        FastAPI app and service
-└── cli.py      parallax add | run | chat | serve | status | doctor
+└── api/        FastAPI app and service
+tests/          unit and pipeline tests
 docker/         build.sh (GPU-gated build), entrypoint, GPU check, model download
+pins.json       every Hugging Face model, pinned to a commit
+requirements*.txt   pinned Python environments: main, Docling, vLLM
 ```
 
 ## Dependencies
 
-All pinned: Python packages in `requirements.txt`, models by commit in
-`parallax/models/pins.json`.
+All pinned: Python packages in `requirements*.txt`, models by commit in
+`pins.json`.
 
 - [Docling](https://github.com/docling-project/docling): PDF layout, tables,
   figures and OCR, run as `docling-serve` in its own environment

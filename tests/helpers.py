@@ -162,8 +162,26 @@ class FakeRag:
     async def finalize_storages(self): self.finalized = True
 
 
+class FakeVllm:
+    def __init__(self):
+        self.healthy = True
+
+    def is_healthy(self) -> bool:
+        return self.healthy
+
+
 class FakeEngine:
     def __init__(self, settings, rag=None, llm=None):
         self.settings = settings
         self.rag = rag
         self.llm = llm or FakeLlm()
+        self.vllm = FakeVllm()
+        self.docling = None
+        self.started = self.stopped = False
+
+    async def start(self):
+        self.started = True
+        return self
+
+    async def stop(self):
+        self.stopped = True

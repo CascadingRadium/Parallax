@@ -37,7 +37,7 @@ def test_download_models_fetches_pinned_commits_and_writes_named_refs(tmp_path, 
         snap.mkdir(parents=True)
         return str(snap)
     monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=fake_snapshot_download))
-    monkeypatch.setattr(sys, "argv", ["download_models.py", str(ROOT / "parallax/models/pins.json"), "docling-project/docling-models"])
+    monkeypatch.setattr(sys, "argv", ["download_models.py", str(ROOT / "pins.json"), "docling-project/docling-models"])
     runpy.run_path(str(ROOT / "docker/download_models.py"), run_name="__main__")
     assert fetched == [("docling-project/docling-models", pins.PINS["docling-project/docling-models"]["revision"])]
     ref = tmp_path / "hub/models--docling-project--docling-models/refs/v2.3.0"
@@ -53,7 +53,7 @@ def test_download_models_with_no_filter_fetches_everything(tmp_path, monkeypatch
         snap.mkdir(parents=True)
         return str(snap)
     monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(snapshot_download=fake_snapshot_download))
-    monkeypatch.setattr(sys, "argv", ["download_models.py", str(ROOT / "parallax/models/pins.json")])
+    monkeypatch.setattr(sys, "argv", ["download_models.py", str(ROOT / "pins.json")])
     runpy.run_path(str(ROOT / "docker/download_models.py"), run_name="__main__")
     assert sorted(fetched) == sorted(pins.PINS)
 
@@ -67,7 +67,7 @@ def test_gpu_check_fails_without_a_gpu():
 
 def test_image_refuses_to_start_without_the_gpu_check():
     dockerfile = (ROOT / "Dockerfile").read_text()
-    assert "COPY docker/gpu_check.py docker/entrypoint.sh /opt/parallax/" in dockerfile
+    assert "COPY pins.json docker/gpu_check.py docker/entrypoint.sh /opt/parallax/" in dockerfile
     assert 'ENTRYPOINT ["tini", "--", "/opt/parallax/entrypoint.sh"]' in dockerfile
     entrypoint = (ROOT / "docker" / "entrypoint.sh").read_text()
     assert "/opt/vllm-venv/bin/python /opt/parallax/gpu_check.py" in entrypoint
@@ -80,3 +80,9 @@ def test_build_script_checks_the_gpu_before_and_after_building():
     order = [script.index(s) for s in ("nvidia-smi -L", "docker run --rm --gpus all \"$CUDA_IMAGE\"", "docker build -t", "docker run --rm --gpus all \"$TAG\"")]
     assert order == sorted(order)
     assert "set -euo pipefail" in script
+
+
+def test_image_reads_the_pins_from_the_copied_file():
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert "PARALLAX_PINS=/opt/parallax/pins.json" in dockerfile
+    assert pins.PINS_FILE == ROOT / "pins.json"                  # a source checkout falls back to the repository root
