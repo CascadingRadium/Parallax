@@ -5,8 +5,7 @@
 ![vLLM](https://img.shields.io/badge/serving-vLLM-6E56CF)
 ![Status](https://img.shields.io/badge/status-research%20prototype-orange)
 
-Chat with your PDFs. Ask a question, get the answer and the pages it came from,
-even when it's spread across many pages and many files.
+Ask your PDFs anything. Get grounded answers, cited to the page, across every file.
 
 ## Features
 
