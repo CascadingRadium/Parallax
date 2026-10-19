@@ -1,0 +1,312 @@
+"""The pipeline's pieces with fakes: no GPU, no models, no docling-serve."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+
+import pytest
+
+from parallax.corpus import Corpus
+from parallax.pipeline import Gpu, GpuWorker, Pipeline, Staging
+from parallax.rag.ledger import KgLedger
+
+
+async def until(cond, timeout=5.0):
+    async def poll():
+        while not cond():
+            await asyncio.sleep(0.005)
+    await asyncio.wait_for(poll(), timeout)
+
+
+# -- Gpu ---------------------------------------------------------------------------------------------------------
+
+def test_gpu_singleton_and_reset():
+    Gpu.reset()
+    assert Gpu.instance() is Gpu.instance()
+    first = Gpu.instance()
+    Gpu.reset()
+    assert Gpu.instance() is not first
+
+
+async def test_gpu_is_exclusive_and_fair():
+    gpu, order, inside = Gpu(), [], 0
+
+    async def job(who):
+        nonlocal inside
+        async with gpu.hold(who):
+            inside += 1
+            assert inside == 1 and gpu.holder == who
+            order.append(who)
+            await asyncio.sleep(0.01)
+            inside -= 1
+    await asyncio.gather(*(job(w) for w in "abcd"))
+    assert order == list("abcd") and gpu.holder is None and gpu.waiting == []
+
+
+async def test_gpu_released_on_error_and_cancel_while_waiting():
+    gpu = Gpu()
+    with pytest.raises(RuntimeError):
+        async with gpu.hold("a"):
+            raise RuntimeError("boom")
+    assert not gpu.busy
+    async with gpu.hold("b"):
+        waiter = asyncio.create_task(gpu.hold("c").__aenter__())
+        await asyncio.sleep(0.01)
+        assert gpu.waiting == ["c"]
+        waiter.cancel()
+        await asyncio.gather(waiter, return_exceptions=True)
+        assert gpu.waiting == []
+    assert not gpu.busy
+    async with gpu.hold("d"):
+        pass
+
+
+# -- Staging -----------------------------------------------------------------------------------------------------
+
+async def test_staging_dedupes_orders_and_tracks_inflight():
+    s = Staging()
+    assert s.put("a") and s.put("b") and not s.put("a")
+    assert len(s) == 2 and "a" in s
+    batch = s.take(1)
+    assert batch == ["a"] and len(s) == 1 and "a" in s and s.busy == 2
+    assert not s.put("a")                       # in flight: refused
+    s.done(batch)
+    assert "a" not in s and s.put("a")
+    assert s.take(10) == ["b", "a"] and s.take(10) == []
+
+
+async def test_staging_wait_blocks_until_put():
+    s = Staging()
+    waiter = asyncio.create_task(s.wait())
+    await asyncio.sleep(0.01)
+    assert not waiter.done()
+    s.put("x")
+    await asyncio.wait_for(waiter, 1)
+    s.take(1)
+    blocked = asyncio.create_task(s.wait())
+    await asyncio.sleep(0.01)
+    assert not blocked.done()
+    blocked.cancel()
+
+
+# -- GpuWorker ---------------------------------------------------------------------------------------------------
+
+async def test_worker_drains_staging_including_late_arrivals_in_one_hold():
+    gpu, staging, seen = Gpu(), Staging(), []
+
+    async def process(batch):
+        seen.append((list(batch), gpu.holder))
+        if batch == ["a", "b"]:
+            staging.put("late")                 # the CPU keeps feeding while the worker holds the GPU
+        await asyncio.sleep(0.01)
+    worker = GpuWorker("w", gpu, staging, process, batch_size=2)
+    for n in "abc":
+        staging.put(n)
+    task = asyncio.create_task(worker.run())
+    await until(lambda: staging.busy == 0 and len(seen) == 2)
+    assert [b for b, _ in seen] == [["a", "b"], ["c", "late"]]
+    assert all(h == "w" for _, h in seen)
+    await until(lambda: not gpu.busy)
+    assert gpu.log.count(("acquire", "w")) == 1          # one hold for the whole drain
+    task.cancel()
+
+
+async def test_worker_open_close_per_hold_and_survives_errors():
+    gpu, staging, events, errors = Gpu(), Staging(), [], []
+
+    async def process(batch):
+        events.append(("process", list(batch)))
+        if "bad" in batch:
+            raise ValueError("nope")
+
+    async def open_():
+        events.append(("open", gpu.holder))
+
+    async def close():
+        events.append(("close", gpu.holder))
+    worker = GpuWorker("w", gpu, staging, process, batch_size=1, open=open_, close=close,
+                       on_error=lambda b, e: errors.append((b, str(e))))
+    staging.put("bad")
+    staging.put("good")
+    task = asyncio.create_task(worker.run())
+    await until(lambda: ("close", "w") in events)
+    assert events == [("open", "w"), ("process", ["bad"]), ("process", ["good"]), ("close", "w")]
+    assert errors == [(["bad"], "nope")] and worker.batches == [["good"]]
+    staging.put("again")
+    await until(lambda: events.count(("open", "w")) == 2)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert not gpu.busy
+
+
+def test_worker_rejects_bad_batch_size():
+    with pytest.raises(ValueError):
+        GpuWorker("w", Gpu(), Staging(), None, batch_size=0)
+
+
+# -- Pipeline ----------------------------------------------------------------------------------------------------
+
+class FakeStore:
+    def __init__(self):
+        self.data: dict[str, list[str]] = {}
+
+    def has(self, n): return n in self.data
+    def pdfs(self): return sorted(self.data)
+    def ids(self, n): return list(self.data[n])
+
+
+@dataclass
+class FakeReport:
+    failed: dict = field(default_factory=dict)
+
+
+class FakeFeatures:
+    def __init__(self, store, gpu, bad=()):
+        self.store, self.gpu, self.bad, self.calls = store, gpu, set(bad), []
+
+    async def parse(self, corpus, names, on_progress=lambda l: None):
+        assert self.gpu.holder == "docling"
+        self.calls.append(list(names))
+        await asyncio.sleep(0.01)
+        report = FakeReport()
+        for n in names:
+            if n in self.bad:
+                report.failed[n] = "corrupt"
+            else:
+                self.store.data[n] = [f"{n}:000001", f"{n}:000002"]
+        return report
+
+
+@dataclass
+class FakeResult:
+    name: str
+    status: str
+    error: str = ""
+
+
+class FakeIngestor:
+    def __init__(self, store, ledger, gpu, bad=()):
+        self.store, self.ledger, self.gpu, self.bad, self.calls = store, ledger, gpu, set(bad), []
+
+    async def ingest(self, corpus, names):
+        assert self.gpu.holder == "lightrag"
+        self.calls.append(list(names))
+        await asyncio.sleep(0.01)
+        results = []
+        for n in names:
+            if n in self.bad:
+                results.append(FakeResult(n, "failed", "extraction error"))
+            else:
+                self.ledger.record(n, self.store.ids(n))
+                results.append(FakeResult(n, "processed"))
+        return type("R", (), {"results": results, "bm25": (1, 1)})()
+
+
+@pytest.fixture
+def rig(tmp_path):
+    from helpers import pdf_bytes
+    corpus = Corpus(tmp_path / "pdfs")
+    for i in range(5):
+        corpus.add_bytes(f"d{i}.pdf", pdf_bytes(f"doc {i}"))
+    gpu, store = Gpu(), FakeStore()
+    ledger = KgLedger(tmp_path / "kg")
+
+    def make(bad_parse=(), bad_ingest=(), **kw):
+        feats, ing = FakeFeatures(store, gpu, bad_parse), FakeIngestor(store, ledger, gpu, bad_ingest)
+        return Pipeline(corpus, feats, ing, gpu=gpu, poll=0.02, **kw), feats, ing
+    return corpus, gpu, store, ledger, make
+
+
+async def test_pipeline_end_to_end_alternates_and_never_overlaps(rig):
+    corpus, gpu, store, ledger, make = rig
+    pipeline, feats, ing = make(docling_batch=2, rag_batch=2)
+    async with pipeline:
+        sub = pipeline.submit(corpus.names())
+        assert sub.accepted == corpus.names() and not sub.rejected
+        await asyncio.wait_for(pipeline.drain(), 10)
+    assert sorted(ledger.pdfs()) == corpus.names() and not pipeline.failed
+    assert sorted(n for b in feats.calls for n in b) == corpus.names()
+    assert sorted(n for b in ing.calls for n in b) == corpus.names()
+    held = [who for kind, who in gpu.log if kind == "acquire"]
+    released = [who for kind, who in gpu.log if kind == "release"]
+    assert held == released                                   # strictly acquire, release, acquire, release ...
+    assert [e[0] for e in gpu.log] == ["acquire", "release"] * (len(gpu.log) // 2)
+    assert {"docling", "lightrag"} <= set(held)
+
+
+async def test_pipeline_rejects_stored_unknown_and_duplicate_names(rig):
+    corpus, gpu, store, ledger, make = rig
+    pipeline, feats, ing = make()
+    store.data["d0.pdf"] = ["d0.pdf:000001"]
+    sub = pipeline.submit(["d0.pdf", "ghost.pdf", "d1.pdf", "d1.pdf"])
+    assert sub.accepted == ["d1.pdf"]
+    assert sub.rejected == {"d0.pdf": "features already stored", "ghost.pdf": "not in the corpus", "d1.pdf": "already queued"}
+
+
+async def test_pump_ingests_parsed_but_never_ingested_features(rig):
+    """Features left in store A by an earlier run (or crash) reach the KG without Docling running again."""
+    corpus, gpu, store, ledger, make = rig
+    pipeline, feats, ing = make()
+    store.data["d0.pdf"] = ["d0.pdf:000001"]
+    ledger.record("d1.pdf", ["d1.pdf:000001"])
+    store.data["d1.pdf"] = ["d1.pdf:000001"]               # already in the ledger: skipped
+    async with pipeline:
+        pipeline.submit(["d0.pdf", "d1.pdf"])
+        await asyncio.wait_for(pipeline.drain(), 5)
+    assert feats.calls == [] and ing.calls == [["d0.pdf"]]
+    assert ledger.pdfs() == ["d0.pdf", "d1.pdf"]
+
+
+async def test_failures_are_recorded_and_not_retried(rig):
+    corpus, gpu, store, ledger, make = rig
+    pipeline, feats, ing = make(bad_parse={"d0.pdf"}, bad_ingest={"d1.pdf"})
+    async with pipeline:
+        pipeline.submit(["d0.pdf", "d1.pdf", "d2.pdf"])
+        await asyncio.wait_for(pipeline.drain(), 5)
+        await asyncio.sleep(0.1)                           # several pump rounds: no retry loop
+    assert pipeline.failed.keys() == {"d0.pdf", "d1.pdf"}
+    assert pipeline.failed["d0.pdf"] == "corrupt" and "extraction error" in pipeline.failed["d1.pdf"]
+    assert ledger.pdfs() == ["d2.pdf"]
+    assert sum(b.count("d1.pdf") for b in ing.calls) == 1
+
+
+async def test_ingest_crash_is_a_failure_not_a_dead_pipeline(rig):
+    corpus, gpu, store, ledger, make = rig
+    pipeline, feats, ing = make()
+
+    async def boom(corpus, names):
+        raise RuntimeError("lightrag exploded")
+    ing.ingest = boom
+    async with pipeline:
+        pipeline.submit(["d0.pdf"])
+        await asyncio.wait_for(pipeline.drain(), 5)
+    assert "lightrag exploded" in pipeline.failed["d0.pdf"]
+
+
+async def test_pipeline_service_runs_only_while_docling_holds_the_gpu(rig):
+    corpus, gpu, store, ledger, make = rig
+    calls = []
+
+    class Service:
+        def start(self): calls.append(("start", gpu.holder))
+        def stop(self): calls.append(("stop", gpu.holder))
+    pipeline, feats, ing = make(service=Service())
+    async with pipeline:
+        pipeline.submit(["d0.pdf"])
+        await asyncio.wait_for(pipeline.drain(), 5)
+    assert calls == [("start", "docling"), ("stop", "docling")]
+
+
+async def test_resubmitting_a_failed_name_clears_the_failure(rig):
+    corpus, gpu, store, ledger, make = rig
+    pipeline, feats, ing = make(bad_parse={"d0.pdf"})
+    async with pipeline:
+        pipeline.submit(["d0.pdf"])
+        await asyncio.wait_for(pipeline.drain(), 5)
+        assert "d0.pdf" in pipeline.failed
+        feats.bad.clear()
+        pipeline.submit(["d0.pdf"])
+        assert "d0.pdf" not in pipeline.failed
+        await asyncio.wait_for(pipeline.drain(), 5)
+    assert ledger.pdfs() == ["d0.pdf"]

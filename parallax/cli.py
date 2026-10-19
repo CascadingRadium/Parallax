@@ -4,6 +4,7 @@
     status        the corpus and the index state                  (no models loaded)
     qa-batch      sample dev questions and list the PDFs that hold their answers (a reproducible test batch)
     parse         run Docling on the GPU over PDFs first and keep the features (no Qwen loaded)
+    run           event-driven pipeline: Docling and LightRAG alternate on the GPU
     build         run the whole pipeline over the corpus (or a batch of it), with progress
     chat          ask questions of the built index, with sources and pages
     serve         start the HTTP API
@@ -45,6 +46,10 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--only-from", type=Path, help="build only the PDFs listed in this batch file (from qa-batch)")
     build.add_argument("--batch-size", type=int, help="index this many PDFs per pass, flushing to disk after each pass")
     build.add_argument("--max-batches", type=int, help="stop after this many batches; run again to continue")
+    run = sub.add_parser("run", help="the event-driven pipeline: Docling and LightRAG take turns on the GPU, each fed by a CPU stager")
+    run.add_argument("--only-from", type=Path, help="run only the PDFs listed in this batch file (from qa-batch)")
+    run.add_argument("--batch-size", type=int, default=10, help="PDFs per GPU batch, for both workers")
+    run.add_argument("--device", default="cuda", choices=["cuda", "cpu"], help="where Docling runs (default: the GPU)")
     sub.add_parser("chat", help="ask questions of the built index")
     serve = sub.add_parser("serve", help="start the HTTP API")
     serve.add_argument("--host", default="127.0.0.1")
@@ -54,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = Settings.from_env(**({"data_dir": args.data_dir} if args.data_dir else {}))
     handlers = {"add": lambda: _add(settings, args.files), "status": lambda: _status(settings, args.verbose),
-                "qa-batch": lambda: _qa_batch(settings, args), "parse": lambda: asyncio.run(_parse(settings, args)), "build": lambda: asyncio.run(_build(settings, args)), "chat": lambda: asyncio.run(_chat(settings)),
+                "qa-batch": lambda: _qa_batch(settings, args), "parse": lambda: asyncio.run(_parse(settings, args)), "build": lambda: asyncio.run(_build(settings, args)), "run": lambda: asyncio.run(_run(settings, args)), "chat": lambda: asyncio.run(_chat(settings)),
                 "serve": lambda: _serve(settings, args.host, args.port), "doctor": lambda: _doctor(settings)}
     return handlers[args.command]()
 
@@ -100,8 +105,7 @@ def _offline_statuses(settings: Settings) -> dict[str, str | None]:
         records = []
     for rec in records:
         known[rec.get("file_path")] = str(getattr(rec.get("status"), "value", rec.get("status")))
-    corpus = Corpus(settings.pdf_dir)
-    return {name: known.get(corpus.canonical(name)) for name in corpus.names()}     # copies report their original's status
+    return {name: known.get(name) for name in Corpus(settings.pdf_dir).names()}
 
 
 def _status(settings: Settings, verbose: bool = False) -> int:
@@ -113,10 +117,10 @@ def _status(settings: Settings, verbose: bool = False) -> int:
     print(f"data dir: {settings.data_dir}\nindex:    {index_state(statuses)}   ({done}/{len(statuses)} PDFs indexed, "
           f"bm25: {'built' if Bm25Indexes.from_settings(settings).exists() else 'not built'})")
     print("          " + ", ".join(f"{n} {s or 'not indexed'}" for s, n in Counter(statuses.values()).most_common()))
-    from parallax.corpus import Corpus
-    dup = Corpus(settings.pdf_dir).aliases()
-    if dup:
-        print(f"          {len(dup)} PDFs are identical copies of another and are indexed through it (not counted twice)")
+    from parallax.parsing.feature_store import FeatureStore
+    from parallax.rag.ledger import KgLedger
+    print(f"          feature DB: {len(FeatureStore(settings.features_dir))} PDFs with features | "
+          f"KG ledger: {len(KgLedger(settings.kg_dir).pdfs())} PDFs ingested")
     if len(statuses) <= 20 or verbose:
         for name, status in statuses.items():
             if len(statuses) <= 20 or status:                   # with 799 PDFs, list only those already submitted
@@ -163,7 +167,8 @@ def _qa_batch(settings: Settings, args) -> int:
 
 
 async def _parse(settings: Settings, args) -> int:
-    """Phase one: Docling alone (on the GPU by default), keeping each PDF's features for the build to reuse."""
+    """Phase one: Docling alone (on the GPU by default). Each PDF name that has no features yet gets them, once; a name that
+    already has features is rejected."""
     import dataclasses
     from parallax.corpus import Corpus
     from parallax.parsing.features import DoclingFeatures
@@ -172,7 +177,7 @@ async def _parse(settings: Settings, args) -> int:
     features, corpus = DoclingFeatures(settings), Corpus(settings.pdf_dir)
     wanted = names if names is not None else corpus.names()
     todo = features.missing(corpus, wanted)
-    print(f"{len(wanted)} PDFs: {len(wanted) - len(todo)} already parsed, {len(todo)} to parse (Docling on {args.device})")
+    print(f"{len(wanted)} PDFs: {len(wanted) - len(todo)} already have features (rejected), {len(todo)} to do (Docling on {args.device})")
     if not todo:
         return 0
     started = time.time()
@@ -192,8 +197,8 @@ async def _build(settings: Settings, args) -> int:
         print("the corpus is empty; add PDFs first: parallax add FILE...")
         return 1
     unparsed = DoclingFeatures(settings).missing(corpus, names)
-    service = ParallaxService(settings, parse=bool(unparsed))          # docling-serve only if some PDF has no cached features
-    print(f"starting models{' and docling (' + str(len(unparsed)) + ' PDFs not parsed yet)' if unparsed else ' (all PDFs already parsed: docling not needed)'} ...")
+    service = ParallaxService(settings, parse=bool(unparsed))          # docling-serve only if some PDF has no features yet
+    print(f"starting models{' and docling (' + str(len(unparsed)) + ' PDFs not parsed yet)' if unparsed else ' (every PDF already has features: docling not needed)'} ...")
     await service.start()
     try:
         status = await service.build_index(names, args.batch_size, args.max_batches)
@@ -212,6 +217,42 @@ async def _build(settings: Settings, args) -> int:
         return 0 if status.state in (BUILT, PARTIAL) else 1
     finally:
         await service.stop()
+
+
+async def _run(settings: Settings, args) -> int:
+    """Both workers in one process: the Docling worker fills the feature DB, the LightRAG worker drains it, one GPU between them."""
+    _quiet()
+    import dataclasses
+    from parallax.corpus import Corpus
+    from parallax.parsing.features import DoclingFeatures
+    from parallax.pipeline import Pipeline
+    from parallax.rag.engine import RagEngine
+    from parallax.rag.ingest import Ingestor
+    settings = dataclasses.replace(settings, docling_device=args.device)
+    corpus = Corpus(settings.pdf_dir)
+    names = _batch_names(args.only_from)
+    wanted = names if names is not None else corpus.names()
+    if not wanted:
+        print("nothing to do; add PDFs first: parallax add FILE...")
+        return 1
+    engine = RagEngine(settings, parse=False)                     # docling-serve is the pipeline's, started per GPU turn
+    print("starting models ...")
+    await engine.start()
+    started = time.time()
+    try:
+        pipeline = Pipeline(corpus, DoclingFeatures(settings, engine.docling), Ingestor(engine), service=engine.docling,
+                            docling_batch=args.batch_size, rag_batch=args.batch_size,
+                            on_event=lambda line: print(f"[{time.time() - started:6.0f}s] {line}", flush=True))
+        async with pipeline:
+            sub = pipeline.submit(wanted)
+            print(f"{len(sub.accepted)} PDFs queued for Docling, {len(sub.rejected)} already parsed (checked against the KG ledger)")
+            await pipeline.drain()
+        for name, err in sorted(pipeline.failed.items()):
+            print(f"FAILED {name}: {err[:160]}")
+        print(f"done in {time.time() - started:.0f}s; KG ledger: {len(pipeline.ledger.pdfs())} PDFs; failed: {len(pipeline.failed)}")
+        return 1 if pipeline.failed else 0
+    finally:
+        await engine.stop()
 
 
 def _count(items) -> dict:

@@ -77,6 +77,11 @@ class Settings:
         return self.index_dir / "docling"
 
     @property
+    def features_dir(self) -> Path:
+        """The Docling wrapper's database: the PDF name -> feature ids mapping, the features, and Docling's raw bundles."""
+        return self.index_dir / "features"
+
+    @property
     def bm25_dir(self) -> Path:
         """The two BM25 indexes (entities, relations), rebuilt from the KG's vector stores after each index build."""
         return self.index_dir / "bm25"

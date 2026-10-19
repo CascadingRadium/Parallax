@@ -77,15 +77,6 @@ class QASet:
         pool = [q for q in self.qas if q.evidence and (available is None or q.documents <= available)]
         return QASet(random.Random(seed).sample(pool, min(n, len(pool))), self.name)
 
-    def canonicalized(self, canonical: Callable[[str], str]) -> "QASet":
-        """The same questions with gold documents renamed through `canonical` (Corpus.canonical), so a gold page in an
-        identical copy of a PDF is matched against the copy that was actually indexed."""
-        out = []
-        for q in self.qas:
-            evidence = list(dict.fromkeys(Evidence(canonical(e.document), e.pages, e.chunk_id, e.kind) for e in q.evidence))
-            out.append(QA(q.id, q.question, q.answers, evidence, q.meta))
-        return QASet(out, self.name)
-
     def filter(self, pred: Callable[[QA], bool]) -> "QASet":
         return QASet([q for q in self.qas if pred(q)], self.name)
 

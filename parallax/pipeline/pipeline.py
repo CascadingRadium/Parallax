@@ -1,0 +1,153 @@
+"""Pipeline: PDF names in, a knowledge graph out, two GPU workers taking turns on one GPU.
+
+    submit(names)                 the endpoint: CPU feeder validates names and stages them for Docling
+    Docling worker (GPU)          drains its staging area into the feature DB (store A), then releases the GPU
+    pump (CPU)                    watches store A; features not yet in the KG ledger are staged for LightRAG
+    LightRAG worker (GPU)         drains its staging area into the knowledge graph, then releases the GPU
+
+The CPU parts only move names between staging areas. The feature DB and the ledger are the source of truth, so a crash loses no
+state: the pump re-derives "parsed but not ingested" from them on the next start.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Callable
+
+from parallax.corpus import Corpus
+from parallax.parsing.docling_service import DoclingService
+from parallax.parsing.features import DoclingFeatures
+from parallax.parsing.feature_store import FeatureStore
+from parallax.pipeline.gpu import Gpu
+from parallax.pipeline.staging import Staging
+from parallax.pipeline.worker import GpuWorker
+from parallax.rag.ingest import PROCESSED, Ingestor
+from parallax.rag.ledger import KgLedger
+
+
+@dataclass
+class Submission:
+    accepted: list[str] = field(default_factory=list)
+    rejected: dict[str, str] = field(default_factory=dict)       # name -> why
+
+
+class Pipeline:
+    def __init__(self, corpus: Corpus, features: DoclingFeatures, ingestor: Ingestor, gpu: Gpu | None = None,
+                 service: DoclingService | None = None, docling_batch: int = 10, rag_batch: int = 10, poll: float = 1.0,
+                 on_event: Callable[[str], None] = lambda line: None):
+        """`service`: docling-serve, started when the Docling worker takes the GPU and stopped when it lets go (so its
+        memory is free for Qwen in between). Omit it when Docling is managed elsewhere."""
+        self.corpus, self.features, self.ingestor = corpus, features, ingestor
+        self.store: FeatureStore = features.store
+        self.ledger: KgLedger = ingestor.ledger
+        self.gpu = gpu or Gpu.instance()
+        self.poll, self.on_event = poll, on_event
+        self.docling_staging, self.rag_staging = Staging(), Staging()
+        self.failed: dict[str, str] = {}                           # name -> error; not retried in this run
+        self._changed = asyncio.Event()                            # the feature DB changed: the pump should look
+        self.docling = GpuWorker("docling", self.gpu, self.docling_staging, self._parse, docling_batch,
+                                 open=self._open_service if service else None, close=self._close_service if service else None,
+                                 on_error=self._error)
+        self.lightrag = GpuWorker("lightrag", self.gpu, self.rag_staging, self._ingest, rag_batch, on_error=self._error)
+        self._service = service
+        self._tasks: list[asyncio.Task] = []
+
+    # -- CPU: the endpoint and the pump ------------------------------------------------------------------------
+
+    def submit(self, names: list[str]) -> Submission:
+        """The Docling end of the pipeline. Names with features already stored, not in the corpus, or already queued are rejected."""
+        out = Submission()
+        for name in names:
+            if name not in self.corpus:
+                out.rejected[name] = "not in the corpus"
+            elif self.store.has(name):
+                out.rejected[name] = "features already stored"
+                self._changed.set()                                # parsed earlier but maybe never ingested: let the pump see it
+            elif name in self.docling_staging:
+                out.rejected[name] = "already queued"
+            else:
+                self.failed.pop(name, None)
+                self.docling_staging.put(name)
+                out.accepted.append(name)
+        return out
+
+    def scan(self) -> list[str]:
+        """The pump's one step: stage every PDF in the feature DB whose features are not all in the KG ledger. Returns what it staged."""
+        staged = []
+        for name in self.store.pdfs():
+            if name in self.failed or name in self.rag_staging or not self.ledger.pending(self.store.ids(name)):
+                continue
+            if self.rag_staging.put(name):
+                staged.append(name)
+        if staged:
+            self.on_event(f"staged for LightRAG: {len(staged)} PDFs")
+        return staged
+
+    async def _pump(self) -> None:
+        while True:
+            self.scan()
+            try:
+                await asyncio.wait_for(self._changed.wait(), self.poll)
+            except asyncio.TimeoutError:
+                pass
+            self._changed.clear()
+
+    # -- GPU: the two jobs -------------------------------------------------------------------------------------
+
+    async def _parse(self, batch: list[str]) -> None:
+        self.on_event(f"docling: {len(batch)} PDFs")
+        report = await self.features.parse(self.corpus, batch, on_progress=self.on_event)
+        self.failed.update(report.failed)
+        self._changed.set()                                         # wake the pump
+
+    async def _ingest(self, batch: list[str]) -> None:
+        self.on_event(f"lightrag: {len(batch)} PDFs")
+        report = await self.ingestor.ingest(self.corpus, batch)
+        for r in report.results:
+            if r.status != PROCESSED:
+                self.failed[r.name] = f"{r.status}: {r.error}" if r.error else r.status
+        if report.bm25:
+            self.on_event(f"bm25 rebuilt: {report.bm25[0]} entities, {report.bm25[1]} relations")
+
+    def _error(self, batch: list[str], e: Exception) -> None:
+        for name in batch:
+            self.failed[name] = f"{type(e).__name__}: {e}"
+        self.on_event(f"batch failed: {type(e).__name__}: {e}")
+
+    async def _open_service(self) -> None:
+        await asyncio.to_thread(self._service.start)
+
+    async def _close_service(self) -> None:
+        await asyncio.to_thread(self._service.stop)
+
+    # -- lifecycle ---------------------------------------------------------------------------------------------
+
+    async def start(self) -> "Pipeline":
+        self._tasks = [asyncio.create_task(c, name=n) for n, c in
+                       (("pump", self._pump()), ("docling", self.docling.run()), ("lightrag", self.lightrag.run()))]
+        return self
+
+    async def stop(self) -> None:
+        for t in self._tasks:
+            t.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._tasks = []
+
+    async def __aenter__(self) -> "Pipeline":
+        return await self.start()
+
+    async def __aexit__(self, *exc) -> None:
+        await self.stop()
+
+    @property
+    def idle(self) -> bool:
+        return not (self.docling_staging.busy or self.rag_staging.busy or self.scan())
+
+    async def drain(self, interval: float = 0.05) -> None:
+        """Wait until every submitted PDF has gone through both workers (or failed)."""
+        while not self.idle:
+            dead = [t for t in self._tasks if t.done()]
+            if dead:
+                raise RuntimeError(f"pipeline task {dead[0].get_name()} died") from dead[0].exception()
+            await asyncio.sleep(interval)

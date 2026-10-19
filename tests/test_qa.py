@@ -58,13 +58,6 @@ def test_sample_respects_the_available_pdfs():
     assert {q.id for q in qs.sample(10, available={"have.pdf"})} == {"1"}
 
 
-def test_canonicalized_renames_gold_documents_and_merges_duplicates():
-    qs = QASet([qa("1", ("copy.pdf", 3), ("orig.pdf", 3), ("other.pdf", 1))])
-    out = qs.canonicalized({"copy.pdf": "orig.pdf"}.get and (lambda n: {"copy.pdf": "orig.pdf"}.get(n, n)))
-    assert out[0].evidence == [Evidence("orig.pdf", (3,)), Evidence("other.pdf", (1,))]
-    assert qs[0].evidence[0].document == "copy.pdf"            # the original set is untouched
-
-
 def test_summaries_and_filter():
     qs = QASet([qa("1", ("a.pdf", 1)), qa("2", ("a.pdf", 1), ("a.pdf", 2)), qa("3", ("b.pdf", 1))], "dev")
     assert qs.by_hop_type() == {"single": 2, "cross-page": 1}
