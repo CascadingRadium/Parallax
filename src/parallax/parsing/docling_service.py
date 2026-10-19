@@ -71,7 +71,7 @@ class DoclingService:
         s = self.settings
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         env = {**os.environ, "DOCLING_SERVE_ENG_LOC_NUM_WORKERS": str(s.docling_workers),
-               "DOCLING_DEVICE": s.docling_device, "DOCLING_NUM_THREADS": str(s.docling_threads),
+               "DOCLING_DEVICE": "cuda",
                "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
         with self.log_path.open("ab") as log:
             self._proc = subprocess.Popen(

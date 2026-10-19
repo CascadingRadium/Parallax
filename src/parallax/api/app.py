@@ -4,9 +4,9 @@
     POST /pdfs          upload a PDF; it is queued for ingest at once                                201
     GET  /pdfs          the corpus, each PDF with its state (queued ... searchable, or failed)
     GET  /index         the index state, PDFs per state, and every PDF
-    POST /search        answer + the pages it came from, over the searchable PDFs                    409 until one is searchable
-    POST /retrieve      retrieval only: entities, relations, chunks with pages (no generation)      409 until one is searchable
-    POST /rag           the answer and the full retrieval it was made from                          409 until one is searchable
+    POST /search        answer + the pages it came from, over the searchable PDFs     409 until one is searchable, 503 while parsing
+    POST /retrieve      retrieval only: entities, relations, chunks with pages        409 until one is searchable, 503 while parsing
+    POST /rag           the answer and the full retrieval it was made from            409 until one is searchable, 503 while parsing
 
 The service (LightRAG, the embedder, the vLLM server, the ingest pipeline) starts with the app and stops with it.
 Run:  python -m parallax.main   (or: parallax serve)
@@ -22,7 +22,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 
 from parallax.api.schemas import (ChunkOut, EntityOut, EvidenceOut, ImageOut, IndexOut, NotReadyOut, PdfOut, RagIn, RagOut,
                                   RelationOut, RetrieveIn, RetrieveOut, SearchIn, SearchOut, TableOut)
-from parallax.api.service import NothingSearchable, ParallaxService, PdfExists, PdfStatus
+from parallax.api.service import GpuBusy, NothingSearchable, ParallaxService, PdfExists, PdfStatus
 from parallax.config import Settings
 from parallax.rag.retriever import Retrieval
 
@@ -48,6 +48,9 @@ def create_app(settings: Settings | None = None, service: ParallaxService | None
 
     def not_ready(e: NothingSearchable) -> HTTPException:
         return HTTPException(409, detail={"state": e.state, "message": str(e)})
+
+    def gpu_busy(e: GpuBusy) -> HTTPException:
+        return HTTPException(503, detail=str(e))
 
     @app.get("/health")
     async def health() -> dict:
@@ -75,13 +78,15 @@ def create_app(settings: Settings | None = None, service: ParallaxService | None
         s = service.status()
         return IndexOut(state=s.state, counts=s.counts, pdfs=[pdf_out(p) for p in s.pdfs])
 
-    @app.post("/search", response_model=SearchOut, responses={409: {"model": NotReadyOut}})
+    @app.post("/search", response_model=SearchOut, responses={409: {"model": NotReadyOut}, 503: {"description": "the LLM is down while a PDF is parsed"}})
     async def search(body: SearchIn) -> SearchOut:
         """The answer and the evidence it came from (PDF, pages, an excerpt of each chunk)."""
         try:
             retrieval, generation = await service.answer(body.question, body.mode)
         except NothingSearchable as e:
             raise not_ready(e)
+        except GpuBusy as e:
+            raise gpu_busy(e)
         return SearchOut(
             answer=generation.answer, entities=[e.name for e in retrieval.entities],
             relations=[(x.src, x.tgt) for x in retrieval.relations],
@@ -109,21 +114,25 @@ def create_app(settings: Settings | None = None, service: ParallaxService | None
             relations=[RelationOut(src=x.src, tgt=x.tgt, description=x.description, keywords=x.keywords) for x in r.relations],
             chunks=[chunk_out(c, include_images) for c in r.chunks])
 
-    @app.post("/retrieve", response_model=RetrieveOut, responses={409: {"model": NotReadyOut}})
+    @app.post("/retrieve", response_model=RetrieveOut, responses={409: {"model": NotReadyOut}, 503: {"description": "the LLM is down while a PDF is parsed"}})
     async def retrieve(body: RetrieveIn) -> RetrieveOut:
         """Retrieval only: entities, relations and chunks (with PDF pages). Nothing is generated."""
         try:
             return retrieve_out(await service.retrieve(body.question, body.mode), body.include_images)
         except NothingSearchable as e:
             raise not_ready(e)
+        except GpuBusy as e:
+            raise gpu_busy(e)
 
-    @app.post("/rag", response_model=RagOut, responses={409: {"model": NotReadyOut}})
+    @app.post("/rag", response_model=RagOut, responses={409: {"model": NotReadyOut}, 503: {"description": "the LLM is down while a PDF is parsed"}})
     async def rag(body: RagIn) -> RagOut:
         """Retrieval, then the LLM answers from a prompt made of the retrieval output and the question."""
         try:
             retrieval, generation = await service.answer(body.question, body.mode)
         except NothingSearchable as e:
             raise not_ready(e)
+        except GpuBusy as e:
+            raise gpu_busy(e)
         return RagOut(answer=generation.answer, retrieval=retrieve_out(retrieval, body.include_images),
                       prompt=generation.prompt if body.return_prompt else None)
 

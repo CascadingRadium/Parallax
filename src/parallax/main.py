@@ -14,6 +14,7 @@ import uvicorn
 
 from parallax.api.app import create_app
 from parallax.config import Settings
+from parallax.pipeline import UnsupportedGpu
 
 
 def serve(settings: Settings | None = None) -> int:
@@ -21,8 +22,12 @@ def serve(settings: Settings | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     for noisy in ("bm25s", "nano-vectordb", "httpx"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    try:
+        app = create_app(settings)                                 # reads the GPU first: nothing is loaded without a usable one
+    except UnsupportedGpu as e:
+        raise SystemExit(f"parallax: {e}") from None
     # one worker: LightRAG's stores, the pipeline and the GPU belong to this process
-    uvicorn.run(create_app(settings), host=settings.api_host, port=settings.api_port, workers=1)
+    uvicorn.run(app, host=settings.api_host, port=settings.api_port, workers=1)
     return 0
 
 

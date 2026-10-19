@@ -1,4 +1,4 @@
-"""Exit 1 unless a CUDA GPU is usable from the vLLM environment (the image is built for CUDA 13.0 and needs one GPU).
+"""Exit 1 unless a CUDA GPU with 12 GB or more is usable from the vLLM environment (the image is built for CUDA 13.0).
 
     /opt/vllm-venv/bin/python gpu_check.py
 
@@ -8,6 +8,8 @@ Run by docker/build.sh after the build and by docker/entrypoint.sh on every cont
 import sys
 
 import torch
+
+MIN_VRAM_GB = 12
 
 
 def fail(msg: str) -> None:
@@ -26,4 +28,7 @@ try:
 except RuntimeError as e:
     fail(f"a CUDA kernel did not run: {e}")
 p = torch.cuda.get_device_properties(0)
+vram_gb = round(p.total_memory / 2**30)                            # marketing size: a "12 GB" card reports 11.99 GiB (parallax.pipeline.placement)
+if vram_gb < MIN_VRAM_GB:
+    fail(f"the GPU has {vram_gb} GB VRAM: less than the {MIN_VRAM_GB} GB Parallax needs")
 print(f"gpu_check: ok: {p.name}, {p.total_memory / 2**30:.1f} GiB, compute {p.major}.{p.minor}, CUDA {torch.version.cuda}")

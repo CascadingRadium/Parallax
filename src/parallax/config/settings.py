@@ -52,13 +52,14 @@ class Settings:
     llm_max_seqs: int = 8                            # requests decoded together in one batch (8: ~400 tok/s on a 4070 Ti)
     llm_max_model_len: int = 32768                   # prompt + reply tokens per request (LightRAG's query budget is 30k)
     llm_max_batched_tokens: int = 4096               # tokens per forward pass: long prompts are prefilled in chunks this size
-    llm_gpu_memory: float = 0.88                     # share of the GPU the server may take (weights + activations + KV cache)
+    llm_gpu_memory: float = 0.88                     # share of the GPU vLLM may take: 10.55 GiB, the most the RTX 4070 Ti under WSL
+                                                     # can give (CUDA offers 10.78 of 11.99 GiB); a native Linux card can take 0.92
     llm_max_images: int = 2                          # images per request
     llm_max_pixels: int = 1_003_520                  # per image (~1k visual tokens); larger images are scaled down
     vllm_venv: Path = field(default_factory=_default_vllm_venv)         # vLLM lives in its own environment (its own torch)
     llm_startup_timeout: int = 900                   # seconds to wait for /health (a first start downloads and compiles)
 
-    # Embeddings (English-only). On the CPU: vLLM takes nearly all of a 12 GB GPU while it runs
+    # Embeddings (English-only). On the CPU: the GPU belongs to vLLM or docling-serve, one at a time, with all of it
     embed_id: str = "BAAI/bge-small-en-v1.5"
     embed_revision: str | None = None                # None: the pinned commit, as for the LLM
     embed_device: str = "cpu"
@@ -68,10 +69,8 @@ class Settings:
     docling_port: int = 5001
     docling_venv: Path = field(default_factory=_default_docling_venv)   # docling-serve lives in its own environment
     docling_ocr: bool = True                         # LightRAG's recommended default; OCR runs on every page
-    docling_device: str = "cpu"                      # "cpu" keeps ~2 GB of VRAM free for the VLM; "cuda" is ~10x faster per page
-    docling_threads: int = field(default_factory=lambda: os.cpu_count() or 1)   # CPU threads for Docling: all of them
     docling_timeout: int = 7200                      # seconds LightRAG waits for Docling to parse one PDF (its default is 20 minutes)
-    docling_workers: int = 1                         # parallel Docling conversions; one, since each already uses every thread
+    docling_workers: int = 1                         # parallel Docling conversions; one, since each already uses the whole GPU
     docling_startup_timeout: int = 300               # seconds to wait for /health (the first start downloads models)
 
     # LightRAG
@@ -126,11 +125,11 @@ class Settings:
                      "max_parallel_docs", "ingest_batch"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
+        if not 0 < self.llm_gpu_memory < 1:
+            raise ValueError("llm_gpu_memory must be between 0 and 1")
         if self.llm_max_new_tokens >= self.llm_max_model_len:
             raise ValueError(f"llm_max_new_tokens ({self.llm_max_new_tokens}) leaves no room for the prompt in "
                              f"llm_max_model_len ({self.llm_max_model_len})")
-        if not 0 < self.llm_gpu_memory < 1:
-            raise ValueError("llm_gpu_memory must be between 0 and 1")
 
     @classmethod
     def from_env(cls, **overrides) -> "Settings":
@@ -160,6 +159,11 @@ def _coerce(annotation, raw: str):
             return int(raw)
         except ValueError:
             raise ValueError("expected an integer") from None
+    if name.startswith("float"):
+        try:
+            return float(raw)
+        except ValueError:
+            raise ValueError("expected a number") from None
     if name == "bool":
         word = raw.strip().lower()
         if word not in _TRUE | _FALSE:

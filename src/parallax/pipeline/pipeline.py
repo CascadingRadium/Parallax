@@ -8,8 +8,8 @@
 The CPU parts only move names between staging areas. The feature DB and the ledger are the source of truth, so a crash loses no
 state: the pump re-derives "parsed but not ingested" from them on the next start.
 
-By default both workers share one GPU lock. The API server gives Docling its own lock instead (Docling runs on the CPU there,
-next to a vLLM server that stays up), so parsing and ingesting run side by side.
+Both workers share one GPU lock. What each brings onto the GPU for its turn is up to its attach / detach hooks: the CLI starts
+and stops each server per turn, the API server hands the GPU between them with a GpuHandoff so vLLM can answer questions.
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
 from parallax.corpus import Corpus
-from parallax.parsing.docling_service import DoclingService
 from parallax.parsing.features import DoclingFeatures
 from parallax.parsing.feature_store import FeatureStore
 from parallax.pipeline.gpu import Gpu
@@ -38,15 +37,16 @@ class Submission:
 
 class Pipeline:
     def __init__(self, corpus: Corpus, features: DoclingFeatures, ingestor: Ingestor, gpu: Gpu | None = None,
-                 service: DoclingService | None = None, attach: Callable[[], Awaitable[None]] | None = None,
-                 detach: Callable[[], Awaitable[None]] | None = None, docling_batch: int = 10, rag_batch: int = 10, poll: float = 1.0,
-                 on_event: Callable[[str], None] = lambda line: None, docling_gpu: Gpu | None = None,
+                 docling_attach: Callable[[], Awaitable[None]] | None = None,
+                 docling_detach: Callable[[], Awaitable[None]] | None = None,
+                 attach: Callable[[], Awaitable[None]] | None = None, detach: Callable[[], Awaitable[None]] | None = None,
+                 docling_batch: int = 10, rag_batch: int = 10, poll: float = 1.0,
+                 on_event: Callable[[str], None] = lambda line: None,
                  on_ingested: Callable[[list[str]], Awaitable[None]] | None = None):
         """The lock covers the GPU's memory, not just its compute: each worker brings its models onto the GPU when it takes
         the lock and takes them off when it lets go.
-        `service`: docling-serve, started when the Docling worker takes the GPU and stopped when it lets go.
-        `attach` / `detach`: bring LightRAG's GPU process up / take it down, around its turn.
-        `docling_gpu`: the Docling worker's lock, if it is not the shared GPU (Docling on the CPU).
+        `docling_attach` / `docling_detach`: bring docling-serve up / take it down, around the Docling worker's turn.
+        `attach` / `detach`: the same for LightRAG's GPU process (the vLLM server), around the LightRAG worker's turn.
         `on_ingested`: awaited after each LightRAG batch with the PDFs now fully in the KG (ledger written, BM25 rebuilt),
         before the worker starts its next batch, so nothing writes the KG files while it runs."""
         self.corpus, self.features, self.ingestor = corpus, features, ingestor
@@ -57,14 +57,14 @@ class Pipeline:
         self.docling_staging, self.rag_staging = Staging(), Staging()
         self.failed: dict[str, str] = {}                           # name -> error; not retried in this run
         self._changed = asyncio.Event()                            # the feature DB changed: the pump should look
-        self.docling = GpuWorker("docling", docling_gpu or self.gpu, self.docling_staging, self._parse, docling_batch,
-                                 open=self._open_service if service else None, close=self._close_service if service else None,
+        self.docling = GpuWorker("docling", self.gpu, self.docling_staging, self._parse, docling_batch,
+                                 open=self._timed("docling takes the GPU: starting docling-serve", docling_attach),
+                                 close=self._timed("docling releases the GPU: stopping docling-serve", docling_detach),
                                  on_error=self._error)
         self.lightrag = GpuWorker("lightrag", self.gpu, self.rag_staging, self._ingest, rag_batch,
                                   open=self._timed("lightrag takes the GPU: starting its GPU process", attach),
                                   close=self._timed("lightrag releases the GPU: stopping its GPU process", detach),
                                   on_error=self._error)
-        self._service = service
         self._tasks: list[asyncio.Task] = []
 
     # -- CPU: the endpoint and the pump ------------------------------------------------------------------------
@@ -131,16 +131,6 @@ class Pipeline:
         for name in batch:
             self.failed[name] = f"{type(e).__name__}: {e}"
         self.on_event(f"batch failed: {type(e).__name__}: {e}")
-
-    async def _open_service(self) -> None:
-        self.on_event("docling takes the GPU: starting docling-serve")
-        t = time.monotonic()
-        await asyncio.to_thread(self._service.start)
-        self.on_event(f"docling-serve up in {time.monotonic() - t:.0f}s")
-
-    async def _close_service(self) -> None:
-        await asyncio.to_thread(self._service.stop)
-        self.on_event("docling released the GPU (docling-serve stopped)")
 
     def _timed(self, label: str, hook: Callable[[], Awaitable[None]] | None) -> Callable[[], Awaitable[None]] | None:
         if hook is None:

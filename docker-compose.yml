@@ -1,4 +1,3 @@
-# docker/build.sh && docker compose up    (build.sh fails without a usable GPU; the container also refuses to start without one)
 services:
   parallax:
     build: .
@@ -6,21 +5,12 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - parallax-data:/data          # your PDFs (pdfs/) and the index (index/)
-      - parallax-models:/models      # the Hugging Face cache (HF_HOME); seeded from the image, so downloads happen once
-    environment:
-      PARALLAX_DOCLING_DEVICE: cpu   # the server keeps vLLM on the GPU, so Docling parses on the CPU, alongside it
-      # PARALLAX_EMBED_DEVICE: cpu
-      # HF_HUB_OFFLINE: "1"          # nothing is fetched at run time; every model comes from the pinned cache
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+      - parallax-data:/data
+      - parallax-models:/models
+    gpus: all
     restart: unless-stopped
-    stop_grace_period: 2m            # shutdown flushes LightRAG's stores and stops vLLM; a SIGKILL mid-flush corrupts the KG
+    stop_grace_period: 2m
+
 volumes:
   parallax-data:
   parallax-models:

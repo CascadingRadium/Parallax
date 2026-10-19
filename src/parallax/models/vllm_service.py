@@ -42,10 +42,9 @@ def serve_args(settings: Settings) -> list[str]:
             "--served-model-name", s.llm_served_name, "--host", s.llm_host, "--port", str(s.llm_port),
             "--max-num-seqs", str(s.llm_max_seqs), "--max-model-len", str(s.llm_max_model_len),
             "--max-num-batched-tokens", str(s.llm_max_batched_tokens), "--enable-chunked-prefill",
-            "--gpu-memory-utilization", str(s.llm_gpu_memory),
             "--limit-mm-per-prompt", json.dumps({"image": s.llm_max_images, "video": 0}),
             "--mm-processor-kwargs", json.dumps({"max_pixels": s.llm_max_pixels}),
-            "--reasoning-parser", "qwen3"]
+            "--gpu-memory-utilization", str(s.llm_gpu_memory), "--reasoning-parser", "qwen3"]
 
 
 class VllmService:

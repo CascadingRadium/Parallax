@@ -23,8 +23,8 @@ def test_each_component_owns_one_folder_under_index(tmp_path):
 def test_docling_endpoint_and_defaults():
     s = Settings()
     assert s.docling_endpoint == "http://127.0.0.1:5001"
-    assert s.docling_device == "cpu" and s.docling_ocr is True
-    assert s.docling_threads >= 1 and s.docling_timeout >= 3600
+    assert s.docling_ocr is True
+    assert s.docling_timeout >= 3600
 
 
 def test_from_env_coerces_each_type(monkeypatch, tmp_path):
@@ -60,7 +60,7 @@ def test_llm_defaults_point_at_the_local_vllm_server():
     s = Settings()
     assert s.llm_endpoint == "http://127.0.0.1:8100" and s.llm_served_name == "qwen"
     assert s.llm_id == "cyankiwi/Qwen3.5-9B-AWQ-4bit" and s.llm_max_async > 1
-    assert s.embed_device == "cpu"                       # the GPU belongs to vLLM while it runs
+    assert s.embed_device == "cpu"                       # the GPU belongs to vLLM or docling-serve, with all of it
 
 
 def test_settings_are_frozen():
@@ -82,6 +82,12 @@ def test_llm_limits_are_validated():
         Settings(llm_max_seqs=0)
     with pytest.raises(ValueError, match="llm_gpu_memory"):
         Settings(llm_gpu_memory=1.2)
+    assert Settings().llm_gpu_memory == 0.88
     assert Settings().llm_max_async == Settings().llm_max_seqs == 8
     with pytest.raises(ValueError, match="max_parallel_docs"):
         Settings(max_parallel_docs=0)
+
+
+def test_llm_gpu_memory_reads_a_number_from_the_environment(monkeypatch):
+    monkeypatch.setenv("PARALLAX_LLM_GPU_MEMORY", "0.88")
+    assert Settings.from_env().llm_gpu_memory == 0.88

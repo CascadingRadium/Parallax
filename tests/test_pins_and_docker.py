@@ -68,7 +68,7 @@ def test_gpu_check_fails_without_a_gpu():
 
 def test_image_refuses_to_start_without_the_gpu_check():
     dockerfile = (ROOT / "Dockerfile").read_text()
-    assert "COPY docker/gpu_check.py docker/entrypoint.sh /opt/parallax/" in dockerfile
+    assert "COPY --link docker/gpu_check.py docker/entrypoint.sh /opt/parallax/" in dockerfile
     assert 'ENTRYPOINT ["tini", "--", "/opt/parallax/entrypoint.sh"]' in dockerfile
     entrypoint = (ROOT / "docker" / "entrypoint.sh").read_text()
     assert "/opt/vllm-venv/bin/python /opt/parallax/gpu_check.py" in entrypoint
@@ -90,4 +90,4 @@ def test_pins_and_requirements_ship_inside_the_package():
     assert vllm_service.REQUIREMENTS.exists() and docling_service.REQUIREMENTS.exists()
     dockerfile = (ROOT / "Dockerfile").read_text()
     for name in ("main.txt", "docling.txt", "vllm.txt", "pins.json"):
-        assert f"COPY src/parallax/requirements/{name} " in dockerfile
+        assert f"source=src/parallax/requirements/{name}," in dockerfile

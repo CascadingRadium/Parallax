@@ -5,8 +5,12 @@
     search(question)      answer from the searchable PDFs, with the pages used
     retrieve(question)    the same retrieval, without the answer
 
-While the service runs, the ingest pipeline runs with it (see parallax/pipeline): Docling parses on the CPU, LightRAG extracts
-the knowledge graph with the vLLM server, which stays up for both ingest and questions. A PDF moves through
+While the service runs, the ingest pipeline runs with it (see parallax/pipeline): Docling parses on the GPU, then LightRAG
+extracts the knowledge graph with the vLLM server. Turns are greedy: a worker keeps the GPU until its staging area is empty.
+How the two servers share the card depends on its VRAM (see pipeline/placement.py): under 12 GB the service does not start;
+with 12 to 16 GB a GpuHandoff gives the GPU to one server at a time, vLLM by default, docling-serve for Docling's turns, and a
+question that arrives during a Docling turn is rejected (GpuBusy); with 16 GB or more both stay on the GPU, only their
+compute alternates, and no question is rejected. A PDF moves through
 
     queued -> parsing -> parsed -> ingesting -> searchable        (or failed, with the reason)
 
@@ -28,7 +32,8 @@ from pathlib import Path
 from parallax.config import Settings
 from parallax.corpus import Corpus, pdf_name
 from parallax.parsing.features import DoclingFeatures
-from parallax.pipeline import Gpu, Pipeline
+from parallax.pipeline import Gpu, GpuBusy, GpuHandoff, Pipeline, Placement, detect_placement
+from parallax.pipeline.handoff import BOTH, LLM
 from parallax.rag.bm25 import Bm25Indexes
 from parallax.rag.engine import RagEngine
 from parallax.rag.generator import Generation, Generator
@@ -77,17 +82,23 @@ class IndexStatus:
 
 class ParallaxService:
     def __init__(self, settings: Settings | None = None, ingest: bool = True, engine: RagEngine | None = None,
-                 features: DoclingFeatures | None = None, ingestor: Ingestor | None = None, poll: float = 1.0):
-        """`ingest=False`: questions only, no pipeline (`parallax chat`). `engine`, `features`, `ingestor`: for tests."""
-        self.settings = settings or Settings.from_env()
+                 features: DoclingFeatures | None = None, ingestor: Ingestor | None = None, poll: float = 1.0,
+                 placement: Placement | None = None):
+        """`ingest=False`: questions only, no pipeline (`parallax chat`). `placement`: default is read from the GPU, and raises
+        UnsupportedGpu without one or under 12 GB. `engine`, `features`, `ingestor`: for tests."""
+        self.placement = placement or detect_placement()
+        settings = settings or Settings.from_env()
+        self.settings = self.placement.settings(settings) if ingest else settings     # a question-only session needs no Docling: vLLM alone
         self.corpus = Corpus(self.settings.pdf_dir)
         self.ingest = ingest
-        self.engine = engine or RagEngine(self.settings, parse=False)       # vLLM up for the service's life; docling-serve is the pipeline's
+        self.engine = engine or RagEngine(self.settings, parse=False, serve_llm=False)    # the handoff starts both servers
         self.features = features or DoclingFeatures(self.settings, service=self.engine.docling)
         self.ingestor = ingestor or Ingestor(self.engine)
         self.ledger = self.ingestor.ledger
-        self.pipeline = Pipeline(self.corpus, self.features, self.ingestor, gpu=Gpu(), docling_gpu=Gpu(),
-                                 service=self.engine.docling if engine is None else None,
+        self.handoff = GpuHandoff.of(self.engine, self.placement.resident and ingest)
+        self.pipeline = Pipeline(self.corpus, self.features, self.ingestor, gpu=Gpu(),
+                                 docling_attach=self.handoff.to_docling, docling_detach=self.handoff.to_llm,
+                                 attach=self.handoff.to_llm,
                                  docling_batch=self.settings.ingest_batch, rag_batch=self.settings.ingest_batch, poll=poll,
                                  on_ingested=self._promote)
         self.searchable: set[str] = set()
@@ -96,11 +107,9 @@ class ParallaxService:
     # -- lifecycle ----------------------------------------------------------------------------------------------
 
     async def start(self) -> "ParallaxService":
-        if self.ingest and self.settings.docling_device != "cpu":
-            raise ValueError("the server keeps the vLLM server on the GPU, so Docling must run on the CPU "
-                             "(PARALLAX_DOCLING_DEVICE=cpu); use `parallax run` for GPU turn-taking ingest")
         await self.engine.start()
         try:
+            await self.handoff.to_llm()
             ingested = [n for n in self.ledger.pdfs() if n in self.corpus]
             if ingested:                                            # a crash between the ledger and BM25 must not leave BM25 stale
                 await asyncio.to_thread(Bm25Indexes.build, self.settings.kg_dir, self.settings.bm25_dir)
@@ -115,6 +124,7 @@ class ParallaxService:
         return self
 
     async def stop(self) -> None:
+        self.handoff.close()
         try:
             await self.pipeline.stop()
         finally:
@@ -122,8 +132,10 @@ class ParallaxService:
 
     @property
     def alive(self) -> bool:
-        """The LLM server answers and, when ingesting, the pipeline's tasks are all running."""
-        return self.engine.vllm.is_healthy() and (not self.ingest or self.pipeline.alive)
+        """vLLM answers whenever it has the GPU, and when ingesting, the pipeline's tasks all run. docling-serve is not probed:
+        a busy parse can be slow to answer, and a dead Docling turn shows up as a dead worker."""
+        llm_up = self.handoff.owner not in (LLM, BOTH) or self.engine.vllm.is_healthy()
+        return llm_up and (not self.ingest or self.pipeline.alive)
 
     # -- add a pdf ----------------------------------------------------------------------------------------------
 
@@ -169,10 +181,25 @@ class ParallaxService:
 
     async def retrieve(self, question: str, mode: str = "mix") -> Retrieval:
         """Entities, relations and chunks with their PDF pages, from searchable PDFs only. No generation."""
+        self._require_searchable()
+        async with self.handoff.llm():                             # LightRAG asks the LLM for the question's keywords
+            return await self._retrieve(question, mode)
+
+    async def answer(self, question: str, mode: str = "mix") -> tuple[Retrieval, Generation]:
+        """Retrieval, then the LLM answers from the retrieval output and the question, in one hold on vLLM."""
+        self._require_searchable()
+        generator = Generator(self.engine.llm, self.settings.context_tokens, self.settings.llm_max_new_tokens)
+        async with self.handoff.llm():
+            retrieval = await self._retrieve(question, mode)
+            return retrieval, await generator.generate(retrieval)
+
+    def _require_searchable(self) -> None:
         if not self.searchable:
             raise NothingSearchable(self.status().state)
+
+    async def _retrieve(self, question: str, mode: str) -> Retrieval:
+        r = await LightRagRetriever(self.engine, self.provenance, mode).retrieve(question)
         prov, allowed = self.provenance, set(self.searchable)
-        r = await LightRagRetriever(self.engine, prov, mode).retrieve(question)
 
         def reachable(chunk_ids: list[str]) -> bool:
             return any(prov.document_of_chunk(c) in allowed for c in chunk_ids)
@@ -180,9 +207,3 @@ class ParallaxService:
             r, chunks=[c for c in r.chunks if c.evidence.document in allowed],
             entities=[e for e in r.entities if reachable(prov.chunks_of_entity(e.name))],
             relations=[x for x in r.relations if reachable(prov.chunks_of_relation(x.src, x.tgt))])
-
-    async def answer(self, question: str, mode: str = "mix") -> tuple[Retrieval, Generation]:
-        """Retrieval, then the LLM answers from the retrieval output and the question."""
-        retrieval = await self.retrieve(question, mode)
-        generator = Generator(self.engine.llm, self.settings.context_tokens, self.settings.llm_max_new_tokens)
-        return retrieval, await generator.generate(retrieval)

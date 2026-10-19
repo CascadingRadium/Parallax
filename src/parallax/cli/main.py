@@ -34,11 +34,9 @@ def main(argv: list[str] | None = None) -> int:
     status.add_argument("-v", "--verbose", action="store_true", help="also list every PDF that has been submitted, with its status")
     parse = sub.add_parser("parse", help="run Docling over PDFs ahead of ingest, into the feature DB")
     parse.add_argument("--only-from", type=Path, help="parse only the PDFs named in this JSON file (a list of names, or {\"pdfs\": [...]})")
-    parse.add_argument("--device", default="cuda", choices=["cuda", "cpu"], help="where Docling runs (default: the GPU)")
     run = sub.add_parser("run", help="the event-driven pipeline: Docling and LightRAG take turns on the GPU, each fed by a CPU stager")
     run.add_argument("--only-from", type=Path, help="run only the PDFs named in this JSON file (a list of names, or {\"pdfs\": [...]})")
     run.add_argument("--batch-size", type=int, default=10, help="PDFs per GPU batch, for both workers")
-    run.add_argument("--device", default="cuda", choices=["cuda", "cpu"], help="where Docling runs (default: the GPU)")
     sub.add_parser("chat", help="ask questions of the built index")
     serve = sub.add_parser("serve", help="start the HTTP API")
     serve.add_argument("--host", help="default: PARALLAX_API_HOST or 127.0.0.1")
@@ -59,6 +57,15 @@ def _quiet() -> None:
     lightrag_logger.setLevel(logging.WARNING)
     for noisy in ("bm25s", "nano-vectordb", "httpx"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _placement():
+    """How the GPU is shared (swap or resident); exits with the reason when there is no GPU or it has under 12 GB."""
+    from parallax.pipeline import UnsupportedGpu, detect_placement
+    try:
+        return detect_placement()
+    except UnsupportedGpu as e:
+        raise SystemExit(f"parallax: {e}") from None
 
 
 # -- commands -------------------------------------------------------------------------------------------------
@@ -134,17 +141,15 @@ def _batch_names(path: Path | None) -> list[str] | None:
 
 
 async def _parse(settings: Settings, args) -> int:
-    """Phase one: Docling alone (on the GPU by default). Each PDF name that has no features yet gets them, once; a name that
-    already has features is rejected."""
-    import dataclasses
+    """Phase one: Docling alone, on the GPU. Each PDF name that has no features yet gets them, once; a name that already has
+    features is rejected."""
     from parallax.corpus import Corpus
     from parallax.parsing.features import DoclingFeatures
-    settings = dataclasses.replace(settings, docling_device=args.device)
     names = _batch_names(args.only_from)
     features, corpus = DoclingFeatures(settings), Corpus(settings.pdf_dir)
     wanted = names if names is not None else corpus.names()
     todo = features.missing(corpus, wanted)
-    print(f"{len(wanted)} PDFs: {len(wanted) - len(todo)} already have features (rejected), {len(todo)} to do (Docling on {args.device})")
+    print(f"{len(wanted)} PDFs: {len(wanted) - len(todo)} already have features (rejected), {len(todo)} to do")
     if not todo:
         return 0
     started = time.time()
@@ -156,37 +161,42 @@ async def _parse(settings: Settings, args) -> int:
 async def _run(settings: Settings, args) -> int:
     """Both workers in one process: the Docling worker fills the feature DB, the LightRAG worker drains it, one GPU between them."""
     _quiet()
-    import dataclasses
     from parallax.corpus import Corpus
     from parallax.parsing.features import DoclingFeatures
-    from parallax.pipeline import Pipeline
+    from parallax.pipeline import GpuHandoff, Pipeline
     from parallax.rag.engine import RagEngine
     from parallax.rag.ingest import Ingestor
-    settings = dataclasses.replace(settings, docling_device=args.device)
+    placement = _placement()
+    settings = placement.settings(settings)
     corpus = Corpus(settings.pdf_dir)
     names = _batch_names(args.only_from)
     wanted = names if names is not None else corpus.names()
     if not wanted:
         print("nothing to do; add PDFs first: parallax add FILE...")
         return 1
-    engine = RagEngine(settings, parse=False, serve_llm=False)    # docling-serve and vLLM are the pipeline's, one per GPU turn
+    engine = RagEngine(settings, parse=False, serve_llm=False)    # docling-serve and vLLM belong to the handoff
     print("starting models ...")
     await engine.start()
+    handoff = GpuHandoff.of(engine, placement.resident)
     started = time.time()
     try:
-        pipeline = Pipeline(corpus, DoclingFeatures(settings, engine.docling), Ingestor(engine), service=engine.docling,
-                            attach=lambda: asyncio.to_thread(engine.vllm.start), detach=lambda: asyncio.to_thread(engine.vllm.stop),
+        pipeline = Pipeline(corpus, DoclingFeatures(settings, engine.docling), Ingestor(engine),
+                            docling_attach=handoff.to_docling, docling_detach=handoff.to_llm, attach=handoff.to_llm,
                             docling_batch=args.batch_size, rag_batch=args.batch_size,
                             on_event=lambda line: print(f"[{time.time() - started:6.0f}s] {line}", flush=True))
         async with pipeline:
-            sub = pipeline.submit(wanted)
-            print(f"{len(sub.accepted)} PDFs queued for Docling, {len(sub.rejected)} already parsed (checked against the KG ledger)")
-            await pipeline.drain()
+            try:
+                sub = pipeline.submit(wanted)
+                print(f"{len(sub.accepted)} PDFs queued for Docling, {len(sub.rejected)} already parsed (checked against the KG ledger)")
+                await pipeline.drain()
+            finally:
+                handoff.close()                                 # before the workers are cancelled: their close hooks must not restart vLLM
         for name, err in sorted(pipeline.failed.items()):
             print(f"FAILED {name}: {err[:160]}")
         print(f"done in {time.time() - started:.0f}s; KG ledger: {len(pipeline.ledger.pdfs())} PDFs; failed: {len(pipeline.failed)}")
         return 1 if pipeline.failed else 0
     finally:
+        handoff.close()
         await engine.stop()
 
 
@@ -197,7 +207,7 @@ async def _chat(settings: Settings) -> int:
     if not KgLedger(settings.kg_dir).pdfs():
         print("no PDF is searchable yet; ingest some first: parallax run, or upload them to parallax serve")
         return 1
-    service = ParallaxService(settings, ingest=False)
+    service = ParallaxService(settings, ingest=False, placement=_placement())
     print("loading the model ...")
     await service.start()
     try:
@@ -240,10 +250,18 @@ def _doctor(settings: Settings) -> int:
         gpu = torch.cuda.is_available()
         report(gpu, "CUDA GPU", f"{torch.cuda.get_device_name(0)}, {torch.cuda.get_device_properties(0).total_memory / 2**30:.1f} GiB, "
                f"torch {torch.__version__} (cuda {torch.version.cuda})" if gpu else f"torch {torch.__version__} sees no GPU")
-        if gpu:
-            report(torch.cuda.get_device_properties(0).total_memory / 2**30 >= 11, "GPU memory for Qwen3.5-9B 4-bit on vLLM (needs ~11 GiB)")
     except ImportError:
         report(False, "torch", "not installed")
+    try:
+        from parallax.pipeline import UnsupportedGpu, detect_placement
+        try:
+            placement = detect_placement()
+            report(True, "GPU memory", f"{placement.vram_gb} GB: " + ("Docling and the LLM stay on the GPU together" if placement.resident
+                                                                     else "Docling and the LLM take turns on the GPU"))
+        except UnsupportedGpu as e:
+            report(False, "GPU memory", str(e))
+    except ImportError as e:                                    # the pipeline imports torch: without it the check cannot run
+        report(False, "GPU memory", f"cannot check: {e}")
     try:
         from huggingface_hub import scan_cache_dir
         from parallax.models.pins import PINS

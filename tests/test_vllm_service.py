@@ -15,7 +15,9 @@ def test_serve_args_carry_the_pinned_model_and_every_limit():
     assert args[:2] == ["serve", s.llm_id]
     assert flag(args, "--revision") == pins.revision_of(s.llm_id)
     assert flag(args, "--max-num-seqs") == "3" and flag(args, "--max-model-len") == "16384"
-    assert flag(args, "--max-num-batched-tokens") == "2048" and flag(args, "--gpu-memory-utilization") == "0.8"
+    assert flag(args, "--max-num-batched-tokens") == "2048"
+    assert flag(args, "--gpu-memory-utilization") == "0.8"
+    assert flag(serve_args(Settings()), "--gpu-memory-utilization") == "0.88"
     assert flag(args, "--port") == "9100" and flag(args, "--served-model-name") == s.llm_served_name
     assert json.loads(flag(args, "--limit-mm-per-prompt")) == {"image": 2, "video": 0}
     assert json.loads(flag(args, "--mm-processor-kwargs")) == {"max_pixels": s.llm_max_pixels}

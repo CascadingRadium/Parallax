@@ -284,14 +284,13 @@ async def test_ingest_crash_is_a_failure_not_a_dead_pipeline(rig):
     assert "lightrag exploded" in pipeline.failed["d0.pdf"]
 
 
-async def test_pipeline_service_runs_only_while_docling_holds_the_gpu(rig):
+async def test_docling_serve_runs_only_while_docling_holds_the_gpu(rig):
     corpus, gpu, store, ledger, make = rig
     calls = []
 
-    class Service:
-        def start(self): calls.append(("start", gpu.holder))
-        def stop(self): calls.append(("stop", gpu.holder))
-    pipeline, feats, ing = make(service=Service())
+    async def start(): calls.append(("start", gpu.holder))
+    async def stop(): calls.append(("stop", gpu.holder))
+    pipeline, feats, ing = make(docling_attach=start, docling_detach=stop)
     async with pipeline:
         pipeline.submit(["d0.pdf"])
         await asyncio.wait_for(pipeline.drain(), 5)
@@ -317,13 +316,12 @@ async def test_models_are_resident_only_during_their_workers_turn(rig):
     corpus, gpu, store, ledger, make = rig
     resident, snapshots = set(), []
 
-    class Service:
-        def start(self): resident.add("docling")
-        def stop(self): resident.discard("docling")
-
+    async def docling_up(): resident.add("docling")
+    async def docling_down(): resident.discard("docling")
     async def attach(): resident.add("qwen")
     async def detach(): resident.discard("qwen")
-    pipeline, feats, ing = make(service=Service(), attach=attach, detach=detach, docling_batch=2, rag_batch=2)
+    pipeline, feats, ing = make(docling_attach=docling_up, docling_detach=docling_down, attach=attach, detach=detach,
+                                docling_batch=2, rag_batch=2)
     orig_parse, orig_ingest = feats.parse, ing.ingest
 
     async def parse(*a, **k):
@@ -376,3 +374,135 @@ async def test_llm_reply_length_is_capped_by_settings(monkeypatch):
     await llm.agenerate("hi", max_new_tokens=200)
     await llm.agenerate("hi")
     assert sent == [1000, 200, 1000]
+
+
+# -- GpuHandoff --------------------------------------------------------------------------------------------------
+
+def handoff_rig():
+    from parallax.pipeline import GpuHandoff
+    resident, log = set(), []
+
+    def hook(action, name):
+        async def run():
+            await asyncio.sleep(0.01)
+            (resident.add if action == "start" else resident.discard)(name)
+            log.append(f"{action} {name}")
+        return run
+    h = GpuHandoff(hook("start", "vllm"), hook("stop", "vllm"), hook("start", "docling"), hook("stop", "docling"))
+    return h, resident, log
+
+
+async def test_handoff_never_has_both_servers_on_the_gpu():
+    h, resident, log = handoff_rig()
+    await h.to_llm()
+    assert resident == {"vllm"} and h.owner == "llm"
+    await h.to_docling()
+    assert resident == {"docling"} and h.owner == "docling"
+    await h.to_llm()
+    assert resident == {"vllm"}
+    assert log == ["start vllm", "stop vllm", "start docling", "stop docling", "start vllm"]
+
+
+async def test_questions_are_rejected_during_docling_and_docling_waits_for_questions():
+    from parallax.pipeline import GpuBusy
+    h, resident, log = handoff_rig()
+    await h.to_llm()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def question():
+        async with h.llm():
+            assert resident == {"vllm"}
+            entered.set()
+            await release.wait()
+    q1 = asyncio.create_task(question())
+    await entered.wait()
+    swap = asyncio.create_task(h.to_docling())
+    await asyncio.sleep(0.05)
+    assert resident == {"vllm"} and not swap.done()           # Docling waits for the question in flight
+    with pytest.raises(GpuBusy):                              # and from now on no new question starts
+        async with h.llm():
+            pass
+    release.set()
+    await swap
+    assert resident == {"docling"}
+    with pytest.raises(GpuBusy):                              # rejected at once, not queued
+        async with h.llm():
+            pass
+    await h.to_llm()
+    await q1
+    async with h.llm():
+        assert resident == {"vllm"}
+
+
+async def test_a_closed_handoff_does_not_bring_vllm_back():
+    h, resident, log = handoff_rig()
+    await h.to_docling()
+    h.close()
+    await h.to_llm()
+    assert resident == {"docling"} and "start vllm" not in log
+
+
+async def test_a_cancelled_docling_turn_does_not_leave_questions_rejected():
+    from parallax.pipeline import GpuBusy
+    h, resident, log = handoff_rig()
+    await h.to_llm()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def question():
+        async with h.llm():
+            entered.set()
+            await release.wait()
+    q = asyncio.create_task(question())
+    await entered.wait()
+    swap = asyncio.create_task(h.to_docling())                # waits for the question in flight
+    await asyncio.sleep(0.02)
+    swap.cancel()
+    await asyncio.gather(swap, return_exceptions=True)
+    with pytest.raises(GpuBusy):
+        async with h.llm():
+            pass
+    await h.to_llm()                                           # the worker's close hook: owner is still the LLM
+    release.set()
+    await q
+    async with h.llm():                                        # vLLM never went down, and questions work again
+        assert resident == {"vllm"}
+
+
+async def test_a_docling_start_that_failed_is_torn_down_before_vllm_starts():
+    from parallax.pipeline import GpuHandoff
+    resident = set()
+
+    async def start_vllm(): resident.add("vllm")
+    async def stop_vllm(): resident.discard("vllm")
+
+    async def start_docling():
+        resident.add("docling")                                # the process is up and holding the GPU...
+        raise RuntimeError("did not become healthy")           # ...but the start failed
+
+    async def stop_docling(): resident.discard("docling")
+    h = GpuHandoff(start_vllm, stop_vllm, start_docling, stop_docling)
+    await h.to_llm()
+    with pytest.raises(RuntimeError):
+        await h.to_docling()
+    await h.to_llm()
+    assert resident == {"vllm"}
+
+
+async def test_resident_handoff_starts_both_once_and_never_rejects_questions():
+    from parallax.pipeline import GpuHandoff
+    resident, log = set(), []
+
+    def hook(action, name):
+        async def run():
+            (resident.add if action == "start" else resident.discard)(name)
+            log.append(f"{action} {name}")
+        return run
+    h = GpuHandoff(hook("start", "vllm"), hook("stop", "vllm"), hook("start", "docling"), hook("stop", "docling"), resident=True)
+    await h.to_llm()
+    assert resident == {"vllm", "docling"}
+    await h.to_docling()                                      # a Docling turn: compute only, nothing is swapped
+    async with h.llm():
+        assert resident == {"vllm", "docling"}
+    await h.to_llm()
+    assert log == ["start vllm", "start docling"]
+    h.close()

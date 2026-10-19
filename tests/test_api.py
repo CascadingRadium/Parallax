@@ -12,6 +12,8 @@ import pytest
 from helpers import A_TEXT, B_TEXT, FakeEngine, FakeLlm, FakeRag, pdf_bytes
 from parallax.api.app import create_app
 from parallax.api.service import ParallaxService
+from parallax.pipeline import Placement
+from parallax.config import Settings
 from parallax.rag.ledger import KgLedger
 
 
@@ -81,6 +83,7 @@ def backend(settings, index):
                      {"entity_name": "Beta Labs", "entity_type": "org", "description": "a lab"}],
         "relationships": [{"src_id": "Acme Corp", "tgt_id": "Dana Whitfield", "description": "CEO", "keywords": "leads"}]}}
     async def make(**kw):
+        placement = Placement.of(kw.pop("vram_gb", 12))
         features = FakeFeatures(kw.pop("bad", ()))
         ledger = KgLedger(settings.kg_dir)
         for name in kw.pop("ingested", ()):
@@ -88,7 +91,8 @@ def backend(settings, index):
             ledger.record(name, features.store.ids(name))
         ingestor = FakeIngestor(features.store, ledger)
         engine = FakeEngine(dataclasses.replace(settings, **kw), rag=rag, llm=FakeLlm("Dana Whitfield [1]"))
-        service = ParallaxService(engine.settings, engine=engine, features=features, ingestor=ingestor, poll=0.01)
+        service = ParallaxService(engine.settings, engine=engine, features=features, ingestor=ingestor, poll=0.01,
+                                 placement=placement)
         await service.start()
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(service=service)), base_url="http://test")
         return service, client, ingestor
@@ -195,6 +199,63 @@ async def test_health_fails_when_the_llm_or_a_pipeline_task_is_down(backend):
         await stop(service, client)
 
 
-async def test_the_server_refuses_docling_on_the_gpu(backend):
-    with pytest.raises(ValueError, match="Docling must run on the CPU"):
-        await backend(docling_device="cuda")
+async def test_vllm_holds_the_gpu_between_docling_turns(backend):
+    service, client, ingestor = await backend()
+    try:
+        assert service.engine.vllm.running and not service.engine.docling.running
+        await upload(client, "acme.pdf")
+        await until(lambda: ingestor.calls)                   # parsed (Docling's turn is over), now ingesting
+        assert service.handoff.owner == "llm" and service.engine.vllm.running and not service.engine.docling.running
+        ingestor.gate.set()
+    finally:
+        await stop(service, client)
+
+
+async def test_questions_get_503_while_docling_has_the_gpu(backend, settings):
+    from parallax.corpus import Corpus
+    Corpus(settings.pdf_dir).add_bytes("acme.pdf", pdf_bytes("acme"))
+    service, client, ingestor = await backend(ingested=["acme.pdf"])
+    try:
+        assert (await client.post("/search", json={"question": "q"})).status_code == 200
+        await service.handoff.to_docling()                    # a Docling turn: the LLM is down
+        for path in ("/search", "/retrieve", "/rag"):
+            r = await client.post(path, json={"question": "q"})
+            assert r.status_code == 503 and "try again" in r.json()["detail"]
+        assert (await client.get("/health")).status_code == 200      # busy, not broken
+        await service.handoff.to_llm()
+        assert (await client.post("/search", json={"question": "q"})).status_code == 200
+    finally:
+        await stop(service, client)
+
+
+async def test_with_16_gb_both_servers_stay_up_and_questions_are_never_rejected(backend, settings):
+    from parallax.corpus import Corpus
+    Corpus(settings.pdf_dir).add_bytes("acme.pdf", pdf_bytes("acme"))
+    service, client, ingestor = await backend(ingested=["acme.pdf"], vram_gb=16)
+    try:
+        assert service.engine.vllm.running and service.engine.docling.running
+        await service.handoff.to_docling()                    # a Docling turn: only the compute alternates
+        assert service.engine.vllm.running and service.engine.docling.running
+        for path in ("/search", "/retrieve", "/rag"):
+            assert (await client.post(path, json={"question": "q"})).status_code == 200
+    finally:
+        await stop(service, client)
+
+
+async def test_the_service_sizes_vllm_for_the_cards_memory():
+    for gb, share in ((12, 0.88), (15, 0.88), (16, 0.66), (24, 0.44)):
+        service = ParallaxService(Settings(), placement=Placement.of(gb))
+        assert service.settings.llm_gpu_memory == share and service.engine.vllm.settings.llm_gpu_memory == share
+    chat = ParallaxService(Settings(), ingest=False, placement=Placement.of(24))        # questions only: vLLM alone, its full share
+    assert chat.settings.llm_gpu_memory == 0.88 and not chat.handoff.resident
+
+
+async def test_serving_without_a_usable_gpu_exits_with_the_reason(monkeypatch):
+    from parallax import main
+    from parallax.pipeline import UnsupportedGpu
+
+    def refuse(*a, **k):
+        raise UnsupportedGpu("the GPU has 8 GB VRAM: less than the 12 GB Parallax needs")
+    monkeypatch.setattr(main, "create_app", refuse)
+    with pytest.raises(SystemExit, match="less than the 12 GB"):
+        main.serve(Settings())

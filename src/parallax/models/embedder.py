@@ -1,6 +1,6 @@
 """Embedder: a local sentence-transformers model, exposed to LightRAG as an `EmbeddingFunc`.
 
-Runs on the device in `Settings.embed_device` (the CPU by default: vLLM holds the GPU while it runs; "cuda" works too).
+Runs on the device in `Settings.embed_device` (the CPU by default: vLLM and docling-serve each take the whole GPU for their turn).
 BGE models embed search queries with an instruction prefix and documents without one; LightRAG tells the
 function which it is embedding (`context="query"` / `"document"`).
 """

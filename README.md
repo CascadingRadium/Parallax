@@ -15,7 +15,7 @@ Ask your PDFs anything. Get grounded answers, cited to the page, across every fi
 - **Shows its sources:** every answer cites the PDF and page
 - **Gets smarter over time:** the more you add, the better it answers
 - **Always on:** upload a PDF and it's searchable in minutes
-- **Runs on one GPU:** a single 12 GB card is enough
+- **Runs on one GPU:** a single 12 GB card is enough, and with 16 GB or more questions are never paused while PDFs are parsed
 
 ## Quick start
 
@@ -45,8 +45,8 @@ parallax chat                         # or ask from the terminal
 POST /pdfs          upload a PDF; it is ingested in the background
 GET  /pdfs          every PDF and its state: queued, parsing, ingesting, searchable or failed
 GET  /index         ingest progress
-POST /search        the answer and the pages it came from
-POST /retrieve      the matching passages, tables and images, without an answer
+POST /search        the answer and the pages it came from (503 while a PDF is being parsed)
+POST /retrieve      the matching passages, tables and images, without an answer (503 likewise)
 GET  /health        200 while the backend is up
 ```
 
