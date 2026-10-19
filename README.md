@@ -15,7 +15,7 @@ Ask your PDFs anything. Get grounded answers, cited to the page, across every fi
 - **Shows its sources:** every answer cites the PDF and page
 - **Gets smarter over time:** the more you add, the better it answers
 - **Always on:** upload a PDF and it's searchable in minutes
-- **Runs on one GPU:** a single 12 GB card is enough, and with 16 GB or more questions are never paused while PDFs are parsed
+- **Runs on one GPU:** a single 12 GB card is enough, and 16 GB + card is recommended.
 
 ## Quick start
 
