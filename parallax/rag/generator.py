@@ -1,7 +1,7 @@
-"""Generator: a Retrieval and a question -> prompt -> Qwen -> answer.
+"""Generator: a Retrieval and a question -> prompt -> the LLM (Qwen on vLLM) -> answer.
 
 The prompt is built here, not by LightRAG: the retrieval output (graph facts, then the numbered source chunks with
-their PDF pages) followed by the question. The same Qwen model that indexes and retrieves does the generating.
+their PDF pages) followed by the question. The same model that indexes and retrieves does the generating.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from lightrag.constants import GRAPH_FIELD_SEP
 
-from parallax.models.qwen import QwenVLM
+from parallax.models.llm import LlmClient
 from parallax.rag.retriever import Retrieval
 
 SYSTEM = (
@@ -39,14 +39,14 @@ class Generation:
 
 
 class Generator:
-    def __init__(self, qwen: QwenVLM, context_tokens: int = 8000, max_new_tokens: int | None = None):
-        self.qwen = qwen
+    def __init__(self, llm: LlmClient, context_tokens: int = 8000, max_new_tokens: int | None = None):
+        self.llm = llm
         self.context_tokens = context_tokens
         self.max_new_tokens = max_new_tokens
 
     async def generate(self, retrieval: Retrieval) -> Generation:
         prompt = self.build_prompt(retrieval)
-        answer = await self.qwen.agenerate(prompt, system=SYSTEM, max_new_tokens=self.max_new_tokens)
+        answer = await self.llm.agenerate(prompt, system=SYSTEM, max_new_tokens=self.max_new_tokens)
         return Generation(answer, prompt)
 
     def build_prompt(self, retrieval: Retrieval) -> str:
@@ -85,4 +85,4 @@ class Generator:
         return "\n\n".join(parts + [question])
 
     def _tokens(self, text: str) -> int:
-        return len(self.qwen.tokenizer.encode(text))
+        return len(self.llm.tokenizer.encode(text))

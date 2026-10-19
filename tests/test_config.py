@@ -32,12 +32,12 @@ def test_from_env_coerces_each_type(monkeypatch, tmp_path):
     monkeypatch.setenv("PARALLAX_DOCLING_PORT", "6000")
     monkeypatch.setenv("PARALLAX_VLM_ENABLED", "false")
     monkeypatch.setenv("PARALLAX_DOCLING_OCR", "YES")
-    monkeypatch.setenv("PARALLAX_LLM_QUANT", "int8")
+    monkeypatch.setenv("PARALLAX_LLM_PORT", "9000")
     s = Settings.from_env()
     assert s.data_dir == Path("~/somewhere").expanduser()
     assert s.docling_port == 6000 and s.docling_endpoint.endswith(":6000")
     assert s.vlm_enabled is False and s.docling_ocr is True
-    assert s.llm_quant == "int8"
+    assert s.llm_port == 9000 and s.llm_endpoint == "http://127.0.0.1:9000"
 
 
 def test_keyword_overrides_beat_the_environment(monkeypatch):
@@ -56,12 +56,11 @@ def test_bad_environment_values_name_the_variable(monkeypatch, var, value, fragm
     assert var in str(e.value) and fragment in str(e.value)
 
 
-def test_unknown_quantization_is_rejected():
-    """A typo must not silently fall through to loading the 18 GB bf16 model."""
-    with pytest.raises(ValueError, match="llm_quant"):
-        Settings(llm_quant="nf8")
-    with pytest.raises(ValueError, match="llm_quant"):
-        Settings(llm_quant="")
+def test_llm_defaults_point_at_the_local_vllm_server():
+    s = Settings()
+    assert s.llm_endpoint == "http://127.0.0.1:8100" and s.llm_served_name == "qwen"
+    assert s.llm_id == "cyankiwi/Qwen3.5-9B-AWQ-4bit" and s.llm_max_async > 1
+    assert s.embed_device == "cpu"                       # the GPU belongs to vLLM while it runs
 
 
 def test_settings_are_frozen():

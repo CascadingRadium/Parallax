@@ -10,10 +10,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Literal
-
-Quant = Literal["nf4", "int8", "none"]
-QUANTS = ("nf4", "int8", "none")
 
 ENV_PREFIX = "PARALLAX_"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -32,16 +28,18 @@ class Settings:
     # Storage
     data_dir: Path = Path.home() / "parallax_data"   # your PDFs: <data_dir>/pdfs (never modified); LightRAG's own files: <data_dir>/index
 
-    # Language / vision model (Qwen3.5-9B is already in the local HF cache)
-    llm_id: str = "Qwen/Qwen3.5-9B"
+    # Language / vision model: Qwen3.5-9B, 4-bit AWQ, served by vLLM in its own process (OpenAI-compatible API)
+    llm_id: str = "cyankiwi/Qwen3.5-9B-AWQ-4bit"
     llm_revision: str | None = None                  # None: the commit pinned in models/pins.json (if this repo is pinned)
-    llm_quant: Quant = "nf4"                         # 12 GB GPU: bf16 weights (~18 GB) do not fit
+    llm_host: str = "127.0.0.1"
+    llm_port: int = 8100
+    llm_served_name: str = "qwen"                    # the model name the server answers to
     llm_max_new_tokens: int = 2048
 
-    # Embeddings (English-only, small enough to share the GPU with the LLM)
+    # Embeddings (English-only). On the CPU: vLLM takes nearly all of a 12 GB GPU while it runs
     embed_id: str = "BAAI/bge-small-en-v1.5"
     embed_revision: str | None = None                # None: the pinned commit, as for the LLM
-    embed_device: str = "cuda"
+    embed_device: str = "cpu"
 
     # Docling (LightRAG's native parser talks to a local docling-serve over HTTP)
     docling_host: str = "127.0.0.1"
@@ -57,7 +55,7 @@ class Settings:
     # LightRAG
     vlm_enabled: bool = True                         # let LightRAG describe images/tables/equations with the VLM
     process_options: str = "ite"                     # LightRAG per-document flags: i=images t=tables e=equations
-    llm_max_async: int = 1                           # one GPU, one generation at a time
+    llm_max_async: int = 8                           # concurrent LLM calls; vLLM batches them on the GPU
     context_tokens: int = 8000                       # token budget for the retrieval output placed in the RAG prompt
     llm_timeout: int = 900                           # seconds per LLM call, queue wait included (LightRAG's default is 240)
 
@@ -95,9 +93,9 @@ class Settings:
     def docling_endpoint(self) -> str:
         return f"http://{self.docling_host}:{self.docling_port}"
 
-    def __post_init__(self):
-        if self.llm_quant not in QUANTS:                 # a typo here would silently load the 18 GB bf16 model
-            raise ValueError(f"llm_quant must be one of {QUANTS}, not {self.llm_quant!r}")
+    @property
+    def llm_endpoint(self) -> str:
+        return f"http://{self.llm_host}:{self.llm_port}"
 
     @classmethod
     def from_env(cls, **overrides) -> "Settings":

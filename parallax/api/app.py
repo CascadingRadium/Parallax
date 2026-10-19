@@ -7,9 +7,9 @@
     GET  /index         the index state and per-PDF status (poll this while building)
     POST /search        LightRAG's own retrieval + generation (its prompt); evidence with pages     409 unless built or partial
     POST /retrieve      retrieval only: entities, relations, chunks with pages (no generation)      409 until built
-    POST /rag           retrieval, then Qwen answers from the retrieval output + the question       409 until built
+    POST /rag           retrieval, then the LLM answers from the retrieval output + the question       409 until built
 
-The model stack (Qwen, embedder, docling-serve) starts with the server and stops with it.
+The embedder, LightRAG and docling-serve start with the server and stop with it; the LLM is the vLLM server (its own process).
 Run:  python -m parallax.api   (or: uvicorn "parallax.api.app:create_app" --factory)
 """
 
@@ -124,7 +124,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/rag", response_model=RagOut, responses={409: {"model": NotReadyOut}})
     async def rag(body: RagIn) -> RagOut:
-        """Retrieval, then Qwen answers from a prompt made of the retrieval output and the question."""
+        """Retrieval, then the LLM answers from a prompt made of the retrieval output and the question."""
         try:
             retrieval, generation = await service.rag(body.question, body.mode)
         except IndexNotReady as e:

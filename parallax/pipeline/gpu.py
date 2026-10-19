@@ -1,4 +1,4 @@
-"""Gpu: the one GPU, as a lock. Whoever computes on it (Docling, then LightRAG's Qwen) holds it; everyone else waits.
+"""Gpu: the one GPU, as a lock. Whoever computes on it (docling-serve, then the vLLM server for LightRAG) holds it; everyone else waits.
 
 The lock is fair (first to ask, first served), so a worker that releases and immediately wants it again goes behind the other.
 `Gpu.instance()` is the process-wide GPU; tests build a private `Gpu()` or call `Gpu.reset()`.

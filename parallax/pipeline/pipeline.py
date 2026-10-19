@@ -40,7 +40,7 @@ class Pipeline:
         """The lock covers the GPU's memory, not just its compute: each worker brings its models onto the GPU when it takes
         the lock and takes them off when it lets go.
         `service`: docling-serve, started when the Docling worker takes the GPU and stopped when it lets go.
-        `attach` / `detach`: put LightRAG's models (Qwen, the embedder) on the GPU / take them off, around its turn."""
+        `attach` / `detach`: bring LightRAG's GPU process up / take it down, around its turn."""
         self.corpus, self.features, self.ingestor = corpus, features, ingestor
         self.store: FeatureStore = features.store
         self.ledger: KgLedger = ingestor.ledger

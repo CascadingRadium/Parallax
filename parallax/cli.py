@@ -3,7 +3,7 @@
     add FILE...   copy PDFs into the corpus                       (no models loaded)
     status        the corpus and the index state                  (no models loaded)
     qa-batch      sample dev questions and list the PDFs that hold their answers (a reproducible test batch)
-    parse         run Docling on the GPU over PDFs first and keep the features (no Qwen loaded)
+    parse         run Docling on the GPU over PDFs first and keep the features (no LLM needed)
     run           event-driven pipeline: Docling and LightRAG alternate on the GPU
     build         run the whole pipeline over the corpus (or a batch of it), with progress
     chat          ask questions of the built index, with sources and pages
@@ -235,13 +235,12 @@ async def _run(settings: Settings, args) -> int:
     if not wanted:
         print("nothing to do; add PDFs first: parallax add FILE...")
         return 1
-    engine = RagEngine(settings, parse=False, lazy_gpu=True)    # nothing on the GPU until a worker takes its turn
+    engine = RagEngine(settings, parse=False)                     # docling-serve is the pipeline's, started per GPU turn
     print("starting models ...")
     await engine.start()
     started = time.time()
     try:
         pipeline = Pipeline(corpus, DoclingFeatures(settings, engine.docling), Ingestor(engine), service=engine.docling,
-                            attach=engine.attach_gpu, detach=engine.detach_gpu,
                             docling_batch=args.batch_size, rag_batch=args.batch_size,
                             on_event=lambda line: print(f"[{time.time() - started:6.0f}s] {line}", flush=True))
         async with pipeline:
@@ -294,7 +293,7 @@ async def _chat(settings: Settings) -> int:
 def _serve(settings: Settings, host: str, port: int) -> int:
     import uvicorn
     from parallax.api.app import create_app
-    uvicorn.run(create_app(settings), host=host, port=port)       # one worker: the model lives in this process
+    uvicorn.run(create_app(settings), host=host, port=port)       # one worker: LightRAG's stores live in this process
     return 0
 
 
@@ -315,7 +314,7 @@ def _doctor(settings: Settings) -> int:
         report(gpu, "CUDA GPU", f"{torch.cuda.get_device_name(0)}, {torch.cuda.get_device_properties(0).total_memory / 2**30:.1f} GiB, "
                f"torch {torch.__version__} (cuda {torch.version.cuda})" if gpu else f"torch {torch.__version__} sees no GPU")
         if gpu:
-            report(torch.cuda.get_device_properties(0).total_memory / 2**30 >= 11, "GPU memory for the 4-bit Qwen3.5-9B (needs ~11 GiB with headroom)")
+            report(torch.cuda.get_device_properties(0).total_memory / 2**30 >= 11, "GPU memory for Qwen3.5-9B 4-bit on vLLM (needs ~11 GiB)")
     except ImportError:
         report(False, "torch", "not installed")
     try:
@@ -334,11 +333,9 @@ def _doctor(settings: Settings) -> int:
         report(False, "Hugging Face cache", str(e), required=False)
     report(DoclingService(settings).installed(), "docling-serve environment", str(settings.docling_venv) if DoclingService(settings).installed()
            else "not installed; run: python -c \"from parallax.config import Settings; from parallax.parsing.docling_service import DoclingService; DoclingService(Settings.from_env()).install()\"")
-    try:
-        import causal_conv1d  # noqa: F401
-        report(True, "causal_conv1d kernel", required=False)
-    except ImportError:
-        report(False, "causal_conv1d kernel", "missing: Qwen3.5 runs, but slower (see requirements.txt)", required=False)
+    from parallax.models.llm import LlmClient
+    up = asyncio.run(LlmClient(settings).healthy())
+    report(up, f"LLM server ({settings.llm_served_name} at {settings.llm_endpoint})", "answering" if up else "not running", required=False)
     try:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         probe = settings.data_dir / ".write_test"

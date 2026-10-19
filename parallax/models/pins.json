@@ -1,12 +1,10 @@
 {
-  "Qwen/Qwen3.5-9B": {
-    "revision": "c202236235762e1c871ad0ccb60c8ee5ba337b9a",
+  "cyankiwi/Qwen3.5-9B-AWQ-4bit": {
+    "revision": "156edc4bbeb8d1910ee7be9196bafaf1bc052156",
     "release": null,
-    "used_for": "the language and vision model (loaded 4-bit)",
-    "refs": [
-      "main"
-    ],
-    "note": "no release tags exist upstream; pinned to the head commit of main (dated 2026-03-02) as of 2026-10-18"
+    "used_for": "the language and vision model, served by vLLM (4-bit AWQ, W4A16 group 32; vision tower and lm_head in bf16)",
+    "refs": [],
+    "note": "community quantization of Qwen/Qwen3.5-9B; no release tags upstream; pinned to the head commit of main (dated 2026-03-02) as of 2026-10-19"
   },
   "BAAI/bge-small-en-v1.5": {
     "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a",

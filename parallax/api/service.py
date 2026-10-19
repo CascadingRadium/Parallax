@@ -186,9 +186,9 @@ class ParallaxService:
         return await LightRagRetriever(self.engine, await self._load_provenance(), mode).retrieve(question)
 
     async def rag(self, question: str, mode: str = "mix") -> tuple[Retrieval, Generation]:
-        """Retrieval, then Qwen answers from the retrieval output and the question. Needs a built or partial index."""
+        """Retrieval, then the LLM answers from the retrieval output and the question. Needs a built or partial index."""
         retrieval = await self.retrieve(question, mode)
-        generator = Generator(self.engine.qwen, self.settings.context_tokens, self.settings.llm_max_new_tokens)
+        generator = Generator(self.engine.llm, self.settings.context_tokens, self.settings.llm_max_new_tokens)
         return retrieval, await generator.generate(retrieval)
 
     async def _require_built(self) -> None:

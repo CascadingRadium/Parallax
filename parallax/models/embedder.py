@@ -1,6 +1,6 @@
 """Embedder: a local sentence-transformers model, exposed to LightRAG as an `EmbeddingFunc`.
 
-Runs on the device in `Settings.embed_device` (the GPU by default; "cpu" works too).
+Runs on the device in `Settings.embed_device` (the CPU by default: vLLM holds the GPU while it runs; "cuda" works too).
 BGE models embed search queries with an instruction prefix and documents without one; LightRAG tells the
 function which it is embedding (`context="query"` / `"document"`).
 """
@@ -27,16 +27,10 @@ class Embedder:
         self.model: SentenceTransformer | None = None
         self._lock = threading.Lock()          # LightRAG runs several embedding workers; the tokenizer cannot be shared by threads
 
-    def load(self, device: str | None = None) -> "Embedder":
+    def load(self) -> "Embedder":
         s = self.settings
-        self.model = SentenceTransformer(s.embed_id, device=device or s.embed_device, revision=s.embed_revision or revision_of(s.embed_id))
+        self.model = SentenceTransformer(s.embed_id, device=s.embed_device, revision=s.embed_revision or revision_of(s.embed_id))
         return self
-
-    def to(self, device: str) -> None:
-        """Move the model between the GPU and the CPU (it is small), so the GPU can be handed to another worker."""
-        assert self.model is not None, "call load() first"
-        with self._lock:                                       # not in the middle of an encode
-            self.model.to(device)
 
     @property
     def dim(self) -> int:

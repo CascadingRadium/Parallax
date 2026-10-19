@@ -1,6 +1,6 @@
 """Chat: asks the knowledge graph questions and returns the answer with the evidence behind it.
 
-Retrieval and generation are LightRAG's (`mix` mode: graph + vector search, answered by Qwen). Every chunk LightRAG put
+Retrieval and generation are LightRAG's (`mix` mode: graph + vector search, answered by the LLM). Every chunk LightRAG put
 in the model's context is joined to its PDF pages through `Provenance`, and the entities and relations it used are returned
 by name, so each can be looked up further with the Provenance API.
 """

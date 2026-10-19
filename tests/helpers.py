@@ -98,19 +98,18 @@ class FakeTokenizer:
         return " ".join("w" for _ in tokens)
 
 
-class FakeQwen:
+class FakeLlm:
     def __init__(self, reply: str = "the answer"):
         self.reply = reply
         self.calls: list[dict] = []
         self.tokenizer = FakeTokenizer()
-        self.unloaded = False
+        self.closed = False
 
     async def agenerate(self, prompt: str, **kw) -> str:
         self.calls.append({"prompt": prompt, **kw})
         return self.reply
 
-    def load(self): return self
-    def unload(self): self.unloaded = True
+    async def close(self): self.closed = True
     def lightrag_func(self): return "llm-func"
 
 
@@ -164,7 +163,7 @@ class FakeRag:
 
 
 class FakeEngine:
-    def __init__(self, settings, rag=None, qwen=None):
+    def __init__(self, settings, rag=None, llm=None):
         self.settings = settings
         self.rag = rag
-        self.qwen = qwen or FakeQwen()
+        self.llm = llm or FakeLlm()
