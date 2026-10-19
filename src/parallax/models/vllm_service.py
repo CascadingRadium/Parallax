@@ -1,6 +1,6 @@
 """VllmService: runs the vLLM server that serves the LLM (Qwen3.5-9B, 4-bit AWQ) to the LightRAG worker.
 
-vLLM is installed in its own virtualenv (`Settings.vllm_venv`, from requirements-vllm.txt); this module creates that venv,
+vLLM is installed in its own virtualenv (`Settings.vllm_venv`, from requirements/vllm.txt); this module creates that venv,
 starts and stops the server, and waits for its health check. The command line is built from `Settings`:
 
     --max-num-seqs            llm_max_seqs            requests batched together
@@ -25,11 +25,11 @@ import time
 import urllib.request
 from pathlib import Path
 
-from parallax.config import REPO_ROOT, Settings
+from parallax.config import Settings
 from parallax.models.pins import revision_of
 from parallax.parsing.docling_service import _die_with_parent
 
-REQUIREMENTS = REPO_ROOT / "requirements-vllm.txt"         # install() is for source checkouts; the image builds this venv itself
+REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements" / "vllm.txt"        # shipped inside the package
 # FlashInfer's sampler is compiled on first use and needs CUDA headers the venv does not have; greedy decoding does not need it
 SERVER_ENV = {"VLLM_USE_FLASHINFER_SAMPLER": "0"}
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # the health check is always local

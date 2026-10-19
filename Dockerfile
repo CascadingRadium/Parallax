@@ -12,10 +12,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 
-# main environment: the pinned set from requirements.txt (torch comes from the cu130 index named in that file)
+# main environment: the pinned set from src/parallax/requirements/main.txt (torch comes from the cu130 index named in that file)
 RUN uv venv --python 3.13 --seed /opt/venv
 ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH
-COPY requirements.txt /tmp/requirements.txt
+COPY src/parallax/requirements/main.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt
 
 # docling-serve in its own environment (~80 extra packages). Docling runs on the CPU by default, so it gets the CPU build
@@ -23,25 +23,25 @@ RUN pip install -r /tmp/requirements.txt
 ARG DOCLING_TORCH_INDEX=https://download.pytorch.org/whl/cpu
 RUN uv venv --python 3.13 --seed /opt/docling-venv \
  && /opt/docling-venv/bin/pip install torch==2.14.1 torchvision --index-url ${DOCLING_TORCH_INDEX}
-COPY requirements-docling.txt /tmp/requirements-docling.txt
+COPY src/parallax/requirements/docling.txt /tmp/requirements-docling.txt
 RUN /opt/docling-venv/bin/pip install -r /tmp/requirements-docling.txt
 
 # vLLM in its own environment: it serves Qwen3.5-9B (4-bit AWQ) over an OpenAI-compatible API and pins its own torch
 # (2.13.0, CUDA 13.0) and transformers, so it cannot share the main environment. Prebuilt wheels; nothing is compiled.
 RUN uv venv --python 3.13 --seed /opt/vllm-venv
-COPY requirements-vllm.txt /tmp/requirements-vllm.txt
+COPY src/parallax/requirements/vllm.txt /tmp/requirements-vllm.txt
 RUN /opt/vllm-venv/bin/pip install -r /tmp/requirements-vllm.txt
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# models: every Hugging Face model the pipeline needs, at the commits pinned in pins.json, downloaded into
+# models: every Hugging Face model the pipeline needs, at the commits pinned in src/parallax/requirements/pins.json, downloaded into
 # the normal Hugging Face cache (Qwen3.5-9B 4-bit AWQ for vLLM, ~8.4 GB; the embedder; Docling's layout and table models). OCR needs no download: its
 # models ship inside the rapidocr pip package.
 # ---------------------------------------------------------------------------------------------------------------------
 FROM deps AS models
 ARG BAKE_MODELS=true
 ENV HF_HOME=/models/hf
-COPY pins.json /tmp/pins.json
+COPY src/parallax/requirements/pins.json /tmp/pins.json
 COPY docker/download_models.py /tmp/download_models.py
 # Needs only what the deps stage already has: Python, huggingface_hub (+ hf-xet, its fast transfer client), CA certificates and
 # network access. For a gated or private model, pass a token without leaving it in the image:
@@ -80,14 +80,13 @@ COPY --from=wheel /opt/venv /opt/venv
 COPY --from=deps /opt/docling-venv /opt/docling-venv
 COPY --from=deps /opt/vllm-venv /opt/vllm-venv
 COPY --from=models --chown=parallax:parallax /models /models
-COPY pins.json docker/gpu_check.py docker/entrypoint.sh /opt/parallax/
+COPY docker/gpu_check.py docker/entrypoint.sh /opt/parallax/
 
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PARALLAX_DATA_DIR=/data \
     PARALLAX_DOCLING_VENV=/opt/docling-venv \
     PARALLAX_VLLM_VENV=/opt/vllm-venv \
-    PARALLAX_PINS=/opt/parallax/pins.json \
     PARALLAX_API_HOST=0.0.0.0 \
     PARALLAX_DOCLING_DEVICE=cpu \
     HF_HOME=/models/hf

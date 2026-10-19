@@ -7,8 +7,8 @@ name = "parallax"
 version = "0.1.0"
 description = "PDF RAG: Docling features -> LightRAG knowledge graph -> multi-hop retrieval, with Qwen3.5 served by vLLM"
 requires-python = ">=3.11"
-# torch is not listed: it must match the machine's CUDA (see requirements.txt for the pinned set this was built on).
-# requirements.txt is the pinned, reproducible environment; these are the loose floors for `pip install -e . --no-deps` users.
+# torch is not listed: it must match the machine's CUDA (see src/parallax/requirements/main.txt for the pinned set this was built on).
+# requirements/main.txt is the pinned, reproducible environment; these are the loose floors for `pip install -e . --no-deps` users.
 dependencies = [
     "lightrag-hku[api]>=1.5.7,<1.6",
     "docling>=2.140",
@@ -35,6 +35,9 @@ parallax = "parallax.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["parallax*"]
+
+[tool.setuptools.package-data]
+parallax = ["requirements/*.txt", "requirements/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,7 +1,7 @@
 """DoclingService: runs the local docling-serve process that LightRAG's Docling engine sends PDFs to.
 
 No Docling code lives here. docling-serve is installed in its own virtualenv (`Settings.docling_venv`,
-from requirements-docling.txt); this module creates that venv, starts and stops the process, waits for
+from requirements/docling.txt); this module creates that venv, starts and stops the process, waits for
 its health check, and builds the DOCLING_* environment LightRAG reads.
 """
 
@@ -17,9 +17,9 @@ import time
 import urllib.request
 from pathlib import Path
 
-from parallax.config import REPO_ROOT, Settings
+from parallax.config import Settings
 
-REQUIREMENTS = REPO_ROOT / "requirements-docling.txt"      # install() is for source checkouts; the image builds this venv itself
+REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements" / "docling.txt"     # shipped inside the package
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # the health check is always local
 
 

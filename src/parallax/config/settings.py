@@ -42,7 +42,7 @@ class Settings:
 
     # Language / vision model: Qwen3.5-9B, 4-bit AWQ, served by vLLM in its own process (OpenAI-compatible API)
     llm_id: str = "cyankiwi/Qwen3.5-9B-AWQ-4bit"
-    llm_revision: str | None = None                  # None: the commit pinned in pins.json (if this repo is pinned)
+    llm_revision: str | None = None                  # None: the commit pinned in requirements/pins.json (if this repo is pinned)
     llm_host: str = "127.0.0.1"
     llm_port: int = 8100
     llm_served_name: str = "qwen"                    # the model name the server answers to

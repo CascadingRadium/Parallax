@@ -55,6 +55,7 @@ GET  /health        200 while the backend is up
 ```text
 src/parallax/
 ├── main.py     the backend: the HTTP API, serving until stopped
+├── requirements/   pinned environments (main, docling, vllm) and pins.json: every model, pinned to a commit
 ├── cli/        parallax add | run | chat | serve | status | doctor
 ├── config/     Settings: paths, models, endpoints, PARALLAX_* overrides
 ├── corpus/     the folder of PDFs the index is built from
@@ -66,14 +67,12 @@ src/parallax/
 └── api/        FastAPI app and service
 tests/          unit and pipeline tests
 docker/         build.sh (GPU-gated build), entrypoint, GPU check, model download
-pins.json       every Hugging Face model, pinned to a commit
-requirements*.txt   pinned Python environments: main, Docling, vLLM
 ```
 
 ## Dependencies
 
-All pinned: Python packages in `requirements*.txt`, models by commit in
-`pins.json`.
+All pinned in `src/parallax/requirements/`: Python packages in `main.txt`,
+`docling.txt` and `vllm.txt`, models by commit in `pins.json`.
 
 - [Docling](https://github.com/docling-project/docling): PDF layout, tables,
   figures and OCR, run as `docling-serve` in its own environment
