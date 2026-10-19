@@ -50,36 +50,14 @@ POST /retrieve      the matching passages, tables and images, without an answer
 GET  /health        200 while the backend is up
 ```
 
-## Repository layout
-
-```text
-src/parallax/
-├── main.py     the backend: the HTTP API, serving until stopped
-├── requirements/   pinned environments (main, docling, vllm) and pins.json: every model, pinned to a commit
-├── cli/        parallax add | run | chat | serve | status | doctor
-├── config/     Settings: paths, models, endpoints, PARALLAX_* overrides
-├── corpus/     the folder of PDFs the index is built from
-├── parsing/    Docling service, page features (text, tables, figures), feature DB
-├── pipeline/   GPU lock, staging areas, workers: the event-driven ingest
-├── models/     vLLM server, LLM client, embedder, cross-encoder
-├── rag/        LightRAG engine, provenance (chunk → PDF page), BM25, graph walk, generator
-├── learning/   hop judgments → training data → background cross-encoder retraining
-└── api/        FastAPI app and service
-tests/          unit and pipeline tests
-docker/         build.sh (GPU-gated build), entrypoint, GPU check, model download
-```
-
 ## Dependencies
 
-All pinned in `src/parallax/requirements/`: Python packages in `main.txt`,
-`docling.txt` and `vllm.txt`, models by commit in `pins.json`.
-
-- [Docling](https://github.com/docling-project/docling): PDF layout, tables,
-  figures and OCR, run as `docling-serve` in its own environment
+- [Docling](https://github.com/docling-project/docling): pulls text, tables
+  and figures out of every page, with OCR for scanned PDFs
 - [LightRAG](https://github.com/HKUDS/LightRAG): knowledge-graph construction
   and storage
-- [vLLM](https://github.com/vllm-project/vllm): serves the LLM, in its own
-  environment
+- [vLLM](https://github.com/vllm-project/vllm): runs the language model fast
+  on one GPU
 - [Qwen3.5-9B AWQ 4-bit](https://huggingface.co/cyankiwi/Qwen3.5-9B-AWQ-4bit):
   the vision-language model, for extraction and answers
 - [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) embeddings
