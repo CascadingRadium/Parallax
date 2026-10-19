@@ -15,12 +15,20 @@ ENV_PREFIX = "PARALLAX_"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _default_docling_venv() -> Path:
-    """`.venvs/docling` in a source checkout (where pyproject.toml sits next to the package); otherwise under the home folder,
+def _default_venv(name: str) -> Path:
+    """`.venvs/<name>` in a source checkout (where pyproject.toml sits next to the package); otherwise under the home folder,
     since a wheel install has no repository to put it in."""
     if (REPO_ROOT / "pyproject.toml").exists():
-        return REPO_ROOT / ".venvs" / "docling"
-    return Path.home() / ".parallax" / "venvs" / "docling"
+        return REPO_ROOT / ".venvs" / name
+    return Path.home() / ".parallax" / "venvs" / name
+
+
+def _default_docling_venv() -> Path:
+    return _default_venv("docling")
+
+
+def _default_vllm_venv() -> Path:
+    return _default_venv("vllm")
 
 
 @dataclass(frozen=True)
@@ -34,7 +42,17 @@ class Settings:
     llm_host: str = "127.0.0.1"
     llm_port: int = 8100
     llm_served_name: str = "qwen"                    # the model name the server answers to
-    llm_max_new_tokens: int = 2048
+    llm_max_new_tokens: int = 2048                   # hard cap on every reply: a caller may ask for fewer tokens, never more
+    # vLLM server limits. Its KV cache is reserved once at startup, so these bound GPU memory: a request that does not fit
+    # waits in the server's queue instead of running out of memory.
+    llm_max_seqs: int = 8                            # requests decoded together in one batch (8: ~400 tok/s on a 4070 Ti)
+    llm_max_model_len: int = 32768                   # prompt + reply tokens per request (LightRAG's query budget is 30k)
+    llm_max_batched_tokens: int = 4096               # tokens per forward pass: long prompts are prefilled in chunks this size
+    llm_gpu_memory: float = 0.88                     # share of the GPU the server may take (weights + activations + KV cache)
+    llm_max_images: int = 2                          # images per request
+    llm_max_pixels: int = 1_003_520                  # per image (~1k visual tokens); larger images are scaled down
+    vllm_venv: Path = field(default_factory=_default_vllm_venv)         # vLLM lives in its own environment (its own torch)
+    llm_startup_timeout: int = 900                   # seconds to wait for /health (a first start downloads and compiles)
 
     # Embeddings (English-only). On the CPU: vLLM takes nearly all of a 12 GB GPU while it runs
     embed_id: str = "BAAI/bge-small-en-v1.5"
@@ -55,7 +73,8 @@ class Settings:
     # LightRAG
     vlm_enabled: bool = True                         # let LightRAG describe images/tables/equations with the VLM
     process_options: str = "ite"                     # LightRAG per-document flags: i=images t=tables e=equations
-    llm_max_async: int = 8                           # concurrent LLM calls; vLLM batches them on the GPU
+    llm_max_async: int = 8                           # concurrent LLM calls; matches llm_max_seqs (more would only queue)
+    max_parallel_docs: int = 2                       # PDFs LightRAG processes at once, so a small PDF does not leave LLM slots idle
     context_tokens: int = 8000                       # token budget for the retrieval output placed in the RAG prompt
     llm_timeout: int = 900                           # seconds per LLM call, queue wait included (LightRAG's default is 240)
 
@@ -96,6 +115,17 @@ class Settings:
     @property
     def llm_endpoint(self) -> str:
         return f"http://{self.llm_host}:{self.llm_port}"
+
+    def __post_init__(self):
+        for name in ("llm_max_new_tokens", "llm_max_seqs", "llm_max_model_len", "llm_max_batched_tokens", "llm_max_async",
+                     "max_parallel_docs"):
+            if getattr(self, name) < 1:
+                raise ValueError(f"{name} must be at least 1")
+        if self.llm_max_new_tokens >= self.llm_max_model_len:
+            raise ValueError(f"llm_max_new_tokens ({self.llm_max_new_tokens}) leaves no room for the prompt in "
+                             f"llm_max_model_len ({self.llm_max_model_len})")
+        if not 0 < self.llm_gpu_memory < 1:
+            raise ValueError("llm_gpu_memory must be between 0 and 1")
 
     @classmethod
     def from_env(cls, **overrides) -> "Settings":

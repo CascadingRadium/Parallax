@@ -37,7 +37,7 @@ include = ["parallax*"]
 
 [tool.setuptools.package-data]
 "parallax.parsing" = ["requirements-docling.txt"]
-"parallax.models" = ["pins.json"]
+"parallax.models" = ["pins.json", "requirements-vllm.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

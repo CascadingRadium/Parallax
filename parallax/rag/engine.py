@@ -2,7 +2,8 @@
 
 start(): docling-serve up -> the embedder loaded -> LightRAG built with the Docling parse engine, the LLM client for
 every role (Qwen on the vLLM server) and the VLM role -> storages initialised. stop() undoes it in reverse.
-Use it as `async with RagEngine(settings)`. The vLLM server is a separate process; the engine does not start it.
+Use it as `async with RagEngine(settings)`. The vLLM server is a separate process: the engine starts it (`serve_llm=True`), or
+leaves it to the pipeline, which runs it only during the LightRAG worker's GPU turn (`serve_llm=False`).
 """
 
 from __future__ import annotations
@@ -17,16 +18,20 @@ from lightrag.llm_roles import RoleLLMConfig
 from parallax.config import Settings
 from parallax.models.embedder import Embedder
 from parallax.models.llm import LlmClient
+from parallax.models.vllm_service import VllmService
 from parallax.parsing.docling_service import DoclingService
 
 
 class RagEngine:
-    def __init__(self, settings: Settings | None = None, parse: bool = True):
+    def __init__(self, settings: Settings | None = None, parse: bool = True, serve_llm: bool = True):
         """`parse=False`: docling-serve is not started. That is right for query-only sessions, and for a build whose PDFs all
-        have a valid cached Docling bundle (see parsing/features.py); a PDF without one cannot be ingested."""
+        have a valid cached Docling bundle (see parsing/features.py); a PDF without one cannot be ingested.
+        `serve_llm=False`: the vLLM server is not started here (the pipeline starts it for the LightRAG worker's turn)."""
         self.settings = settings or Settings.from_env()
         self.parse = parse
+        self.serve_llm = serve_llm
         self.docling = DoclingService(self.settings)
+        self.vllm = VllmService(self.settings)
         self.llm = LlmClient(self.settings)
         self.embedder = Embedder(self.settings)
         self.rag: LightRAG | None = None
@@ -40,6 +45,8 @@ class RagEngine:
             if self.parse:
                 await asyncio.to_thread(self.docling.start)
             os.environ["INPUT_DIR"] = str(s.docling_dir)       # where LightRAG looks for the PDFs it parses
+            if self.serve_llm:
+                await asyncio.to_thread(self.vllm.start)
             await asyncio.to_thread(self.embedder.load)
             self.rag = self._build_rag()
             await self.rag.initialize_storages()
@@ -60,14 +67,14 @@ class RagEngine:
             default_llm_timeout=s.llm_timeout,
             embedding_func=self.embedder.lightrag_func(),
             tokenizer=self.llm.tokenizer,
-            max_parallel_insert=1,                            # one document at a time; its chunks run in parallel
-            max_parallel_parse_docling=1,
-            max_parallel_analyze=1,
+            max_parallel_insert=s.max_parallel_docs,          # documents in flight; their chunks share the LLM slots
+            max_parallel_parse_docling=1,                     # a cache hit: the bundle comes from the feature DB
+            max_parallel_analyze=s.max_parallel_docs,         # image/table descriptions (VLM), per document
         )
 
     async def stop(self) -> None:
         """Undo start() in reverse. Every step runs even if an earlier one raises, so a failed storage flush cannot leave
-        docling-serve running."""
+        docling-serve or the vLLM server running."""
         rag, self.rag = self.rag, None
         try:
             if rag is not None:
@@ -78,9 +85,12 @@ class RagEngine:
                 self.embedder.model = None
             finally:
                 try:
-                    await asyncio.to_thread(self.docling.stop)
+                    await asyncio.to_thread(self.vllm.stop)
                 finally:
-                    gc.collect()
+                    try:
+                        await asyncio.to_thread(self.docling.stop)
+                    finally:
+                        gc.collect()
 
     async def __aenter__(self) -> "RagEngine":
         return await self.start()
@@ -89,4 +99,4 @@ class RagEngine:
         await self.stop()
 
     def __repr__(self) -> str:
-        return f"RagEngine({'running' if self.rag else 'stopped'}, {self.llm}, {self.docling})"
+        return f"RagEngine({'running' if self.rag else 'stopped'}, {self.llm}, {self.vllm}, {self.docling})"

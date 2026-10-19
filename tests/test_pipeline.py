@@ -357,3 +357,22 @@ async def test_worker_closes_even_if_open_fails():
     with pytest.raises(RuntimeError):
         await asyncio.wait_for(worker.run(), 2)
     assert events == ["open", "close"] and not gpu.busy
+
+
+async def test_llm_reply_length_is_capped_by_settings(monkeypatch):
+    """A caller asking for more tokens than llm_max_new_tokens gets the cap; asking for fewer is honoured."""
+    from parallax.config import Settings
+    from parallax.models.llm import LlmClient
+    sent = []
+
+    class Completions:
+        async def create(self, **kw):
+            sent.append(kw["max_tokens"])
+            msg = type("M", (), {"content": "ok"})
+            return type("R", (), {"choices": [type("C", (), {"message": msg})]})
+    llm = LlmClient(Settings(llm_max_new_tokens=1000))
+    monkeypatch.setattr(llm._client, "chat", type("Chat", (), {"completions": Completions()}))
+    await llm.agenerate("hi", max_new_tokens=5000)
+    await llm.agenerate("hi", max_new_tokens=200)
+    await llm.agenerate("hi")
+    assert sent == [1000, 200, 1000]

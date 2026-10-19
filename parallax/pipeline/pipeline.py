@@ -12,6 +12,7 @@ state: the pump re-derives "parsed but not ingested" from them on the next start
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable
 
@@ -53,7 +54,9 @@ class Pipeline:
                                  open=self._open_service if service else None, close=self._close_service if service else None,
                                  on_error=self._error)
         self.lightrag = GpuWorker("lightrag", self.gpu, self.rag_staging, self._ingest, rag_batch,
-                                  open=attach, close=detach, on_error=self._error)
+                                  open=self._timed("lightrag takes the GPU: starting its GPU process", attach),
+                                  close=self._timed("lightrag releases the GPU: stopping its GPU process", detach),
+                                  on_error=self._error)
         self._service = service
         self._tasks: list[asyncio.Task] = []
 
@@ -120,10 +123,25 @@ class Pipeline:
         self.on_event(f"batch failed: {type(e).__name__}: {e}")
 
     async def _open_service(self) -> None:
+        self.on_event("docling takes the GPU: starting docling-serve")
+        t = time.monotonic()
         await asyncio.to_thread(self._service.start)
+        self.on_event(f"docling-serve up in {time.monotonic() - t:.0f}s")
 
     async def _close_service(self) -> None:
         await asyncio.to_thread(self._service.stop)
+        self.on_event("docling released the GPU (docling-serve stopped)")
+
+    def _timed(self, label: str, hook: Callable[[], Awaitable[None]] | None) -> Callable[[], Awaitable[None]] | None:
+        if hook is None:
+            return None
+
+        async def run() -> None:
+            self.on_event(label)
+            t = time.monotonic()
+            await hook()
+            self.on_event(f"{label.split(':')[0]}: done in {time.monotonic() - t:.0f}s")
+        return run
 
     # -- lifecycle ---------------------------------------------------------------------------------------------
 

@@ -38,7 +38,7 @@ class LlmClient:
                         images: list[tuple[str, str]] | None = None, max_new_tokens: int | None = None,
                         thinking: bool = False, json_mode: bool = False) -> str:
         """Greedy decoding of one reply. `images` are (mime type, base64) pairs. With json_mode the reply is trimmed to its
-        JSON object when one is found."""
+        JSON object when one is found. The reply is capped at `Settings.llm_max_new_tokens`, whatever the caller asks for."""
         if json_mode:
             system = f"{system}\n\n{JSON_INSTRUCTION}" if system else JSON_INSTRUCTION
         user: str | list[dict] = prompt
@@ -49,7 +49,7 @@ class LlmClient:
             + [{"role": "user", "content": user}]
         response = await self._client.chat.completions.create(
             model=self.settings.llm_served_name, messages=messages, temperature=0,
-            max_tokens=max_new_tokens or self.settings.llm_max_new_tokens,
+            max_tokens=min(max_new_tokens or self.settings.llm_max_new_tokens, self.settings.llm_max_new_tokens),
             extra_body={"chat_template_kwargs": {"enable_thinking": thinking}})       # Qwen thinks by default: off unless asked
         reply = (response.choices[0].message.content or "").strip()
         return extract_json(reply) if json_mode else reply

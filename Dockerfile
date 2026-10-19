@@ -26,6 +26,12 @@ RUN uv venv --python 3.13 --seed /opt/docling-venv \
 COPY parallax/parsing/requirements-docling.txt /tmp/requirements-docling.txt
 RUN /opt/docling-venv/bin/pip install -r /tmp/requirements-docling.txt
 
+# vLLM in its own environment: it serves Qwen3.5-9B (4-bit AWQ) over an OpenAI-compatible API and pins its own torch
+# (2.13.0, CUDA 13.0) and transformers, so it cannot share the main environment. Prebuilt wheels; nothing is compiled.
+RUN uv venv --python 3.13 --seed /opt/vllm-venv
+COPY parallax/models/requirements-vllm.txt /tmp/requirements-vllm.txt
+RUN /opt/vllm-venv/bin/pip install -r /tmp/requirements-vllm.txt
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # models: every Hugging Face model the pipeline needs, at the commits pinned in parallax/models/pins.json, downloaded into
@@ -72,24 +78,30 @@ RUN apt-get update \
 COPY --from=deps /opt/python /opt/python
 COPY --from=wheel /opt/venv /opt/venv
 COPY --from=deps /opt/docling-venv /opt/docling-venv
+COPY --from=deps /opt/vllm-venv /opt/vllm-venv
 COPY --from=models --chown=parallax:parallax /models /models
+COPY docker/gpu_check.py docker/entrypoint.sh /opt/parallax/
 
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PARALLAX_DATA_DIR=/data \
     PARALLAX_DOCLING_VENV=/opt/docling-venv \
+    PARALLAX_VLLM_VENV=/opt/vllm-venv \
     HF_HOME=/models/hf
 
-RUN parallax --help > /dev/null && python -c "import parallax.api.app, lightrag, docling"
+RUN parallax --help > /dev/null && python -c "import parallax.api.app, lightrag, docling" \
+ && /opt/vllm-venv/bin/python -c "import vllm"
 
 USER parallax
 WORKDIR /data
 VOLUME ["/data", "/models"]
 EXPOSE 8000
 
-# the first start loads the embedder and LightRAG's stores and starts docling-serve, so allow time before the first check
-HEALTHCHECK --interval=30s --timeout=5s --start-period=300s --retries=3 \
+# the first start brings up the vLLM server (compiles and caches its kernels) and docling-serve, so allow time before the first check
+HEALTHCHECK --interval=30s --timeout=5s --start-period=900s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8000/health || exit 1
 
-ENTRYPOINT ["tini", "--"]
+# entrypoint.sh exits 1 unless a CUDA GPU is usable (docker run --gpus all); `docker build` cannot see a GPU, so build with
+# docker/build.sh, which fails the build when the host or the finished image has no usable GPU
+ENTRYPOINT ["tini", "--", "/opt/parallax/entrypoint.sh"]
 CMD ["parallax", "serve", "--host", "0.0.0.0", "--port", "8000"]

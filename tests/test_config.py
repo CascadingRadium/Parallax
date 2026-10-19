@@ -73,3 +73,15 @@ def test_default_docling_venv_lives_in_the_checkout_or_the_home_folder(monkeypat
     assert config._default_docling_venv() == Path.home() / ".parallax" / "venvs" / "docling"     # a wheel install: no pyproject.toml
     (tmp_path / "pyproject.toml").write_text("")
     assert config._default_docling_venv() == tmp_path / ".venvs" / "docling"                    # a source checkout
+
+
+def test_llm_limits_are_validated():
+    with pytest.raises(ValueError, match="no room for the prompt"):
+        Settings(llm_max_new_tokens=4096, llm_max_model_len=4096)
+    with pytest.raises(ValueError, match="llm_max_seqs"):
+        Settings(llm_max_seqs=0)
+    with pytest.raises(ValueError, match="llm_gpu_memory"):
+        Settings(llm_gpu_memory=1.2)
+    assert Settings().llm_max_async == Settings().llm_max_seqs == 8
+    with pytest.raises(ValueError, match="max_parallel_docs"):
+        Settings(max_parallel_docs=0)

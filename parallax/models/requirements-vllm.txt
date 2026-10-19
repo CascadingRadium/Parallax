@@ -1,0 +1,5 @@
+# Separate environment for the vLLM server that serves Qwen3.5-9B (4-bit AWQ) over an OpenAI-compatible API.
+# Kept out of the main requirements.txt: vLLM pins its own torch (2.13.0, CUDA 13.0) and transformers.
+# Created by parallax.models.vllm_service.VllmService.install() (or by hand:
+#   python -m venv .venvs/vllm && .venvs/vllm/bin/pip install -r parallax/models/requirements-vllm.txt)
+vllm==0.32.0

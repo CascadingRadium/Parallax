@@ -1,4 +1,4 @@
-# docker compose up --build        (the host needs the NVIDIA Container Toolkit)
+# docker/build.sh && docker compose up    (build.sh fails without a usable GPU; the container also refuses to start without one)
 services:
   parallax:
     build: .

@@ -235,12 +235,13 @@ async def _run(settings: Settings, args) -> int:
     if not wanted:
         print("nothing to do; add PDFs first: parallax add FILE...")
         return 1
-    engine = RagEngine(settings, parse=False)                     # docling-serve is the pipeline's, started per GPU turn
+    engine = RagEngine(settings, parse=False, serve_llm=False)    # docling-serve and vLLM are the pipeline's, one per GPU turn
     print("starting models ...")
     await engine.start()
     started = time.time()
     try:
         pipeline = Pipeline(corpus, DoclingFeatures(settings, engine.docling), Ingestor(engine), service=engine.docling,
+                            attach=lambda: asyncio.to_thread(engine.vllm.start), detach=lambda: asyncio.to_thread(engine.vllm.stop),
                             docling_batch=args.batch_size, rag_batch=args.batch_size,
                             on_event=lambda line: print(f"[{time.time() - started:6.0f}s] {line}", flush=True))
         async with pipeline:
@@ -334,8 +335,11 @@ def _doctor(settings: Settings) -> int:
     report(DoclingService(settings).installed(), "docling-serve environment", str(settings.docling_venv) if DoclingService(settings).installed()
            else "not installed; run: python -c \"from parallax.config import Settings; from parallax.parsing.docling_service import DoclingService; DoclingService(Settings.from_env()).install()\"")
     from parallax.models.llm import LlmClient
+    from parallax.models.vllm_service import VllmService
+    report(VllmService(settings).installed(), "vLLM environment", str(settings.vllm_venv) if VllmService(settings).installed()
+           else "not installed; run: python -c \"from parallax.config import Settings; from parallax.models.vllm_service import VllmService; VllmService(Settings.from_env()).install()\"")
     up = asyncio.run(LlmClient(settings).healthy())
-    report(up, f"LLM server ({settings.llm_served_name} at {settings.llm_endpoint})", "answering" if up else "not running", required=False)
+    report(up, f"LLM server ({settings.llm_served_name} at {settings.llm_endpoint})", "answering" if up else "not running (started on demand)", required=False)
     try:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         probe = settings.data_dir / ".write_test"

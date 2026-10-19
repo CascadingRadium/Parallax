@@ -1,5 +1,7 @@
+import os
 import re
 import runpy
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -54,3 +56,27 @@ def test_download_models_with_no_filter_fetches_everything(tmp_path, monkeypatch
     monkeypatch.setattr(sys, "argv", ["download_models.py", str(ROOT / "parallax/models/pins.json")])
     runpy.run_path(str(ROOT / "docker/download_models.py"), run_name="__main__")
     assert sorted(fetched) == sorted(pins.PINS)
+
+
+def test_gpu_check_fails_without_a_gpu():
+    env = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
+    r = subprocess.run([sys.executable, str(ROOT / "docker" / "gpu_check.py")], env=env, capture_output=True, text=True)
+    assert r.returncode == 1
+    assert "no CUDA GPU visible" in r.stderr
+
+
+def test_image_refuses_to_start_without_the_gpu_check():
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert "COPY docker/gpu_check.py docker/entrypoint.sh /opt/parallax/" in dockerfile
+    assert 'ENTRYPOINT ["tini", "--", "/opt/parallax/entrypoint.sh"]' in dockerfile
+    entrypoint = (ROOT / "docker" / "entrypoint.sh").read_text()
+    assert "/opt/vllm-venv/bin/python /opt/parallax/gpu_check.py" in entrypoint
+    assert 'exec "$@"' in entrypoint
+
+
+def test_build_script_checks_the_gpu_before_and_after_building():
+    script = (ROOT / "docker" / "build.sh").read_text()
+    assert subprocess.run(["bash", "-n", str(ROOT / "docker" / "build.sh")]).returncode == 0
+    order = [script.index(s) for s in ("nvidia-smi -L", "docker run --rm --gpus all \"$CUDA_IMAGE\"", "docker build -t", "docker run --rm --gpus all \"$TAG\"")]
+    assert order == sorted(order)
+    assert "set -euo pipefail" in script
