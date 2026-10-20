@@ -58,7 +58,7 @@ class Settings:
     vllm_venv: Path = field(default_factory=_default_vllm_venv)
     llm_startup_timeout: int = 900
 
-    embed_id: str = "BAAI/bge-small-en-v1.5"
+    embed_id: str = "BAAI/bge-large-en-v1.5"
     embed_revision: str | None = None  # None: the pinned commit, as for the LLM
 
     docling_host: str = "127.0.0.1"

@@ -60,6 +60,6 @@ GET  /health        200 while the backend is up
   on one GPU
 - [Qwen3.5-9B AWQ 4-bit](https://huggingface.co/cyankiwi/Qwen3.5-9B-AWQ-4bit):
   the vision-language model, for extraction and answers
-- [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5) embeddings
+- [bge-large-en-v1.5](https://huggingface.co/BAAI/bge-large-en-v1.5) embeddings
   via sentence-transformers, and [bm25s](https://github.com/xhluca/bm25s) for
   lexical search

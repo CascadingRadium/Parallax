@@ -15,7 +15,7 @@ PINS = ROOT / "src" / "parallax" / "requirements" / "pins.json"
 def test_every_pinned_repo_has_a_full_commit_hash():
     assert set(pins.PINS) == {
         "cyankiwi/Qwen3.5-9B-AWQ-4bit",
-        "BAAI/bge-small-en-v1.5",
+        "BAAI/bge-large-en-v1.5",
         "docling-project/docling-layout-heron",
         "docling-project/docling-models",
     }
