@@ -24,7 +24,6 @@ an NVIDIA GPU with 12 GB or more, a driver for CUDA 13 (580 or newer) and the NV
 the container refuses to start without a usable GPU. The HTTP API is specified in [`openapi.yaml`](openapi.yaml).
 
 ```bash
-docker compose build       # or `docker build -t parallax .`; no GPU needed
 docker compose up          # API on http://localhost:8000
 curl -F file=@Earnings_Report.pdf localhost:8000/ingest
 curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' localhost:8000/search
