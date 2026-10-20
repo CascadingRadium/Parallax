@@ -30,16 +30,6 @@ curl -F file=@Earnings_Report.pdf localhost:8000/pdfs
 curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' localhost:8000/search
 ```
 
-Or run it locally:
-
-```bash
-pip install -e .
-parallax doctor                       # checks the GPU, the models and the vLLM / Docling environments
-parallax add Earnings_Report.pdf      # add a PDF
-parallax serve                        # start the backend; added and uploaded PDFs are ingested automatically
-parallax chat                         # or ask from the terminal
-```
-
 ### HTTP API
 
 ```text

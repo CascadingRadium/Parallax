@@ -7,24 +7,7 @@ name = "parallax"
 version = "0.1.0"
 description = "PDF RAG: Docling features -> LightRAG knowledge graph -> multi-hop retrieval, with Qwen3.5 served by vLLM"
 requires-python = ">=3.11"
-# torch is not listed: it must match the machine's CUDA (see src/parallax/requirements/main.txt for the pinned set this was built on).
-# requirements/main.txt is the pinned, reproducible environment; these are the loose floors for `pip install -e . --no-deps` users.
-dependencies = [
-    "lightrag-hku[api]>=1.5.7,<1.6",
-    "docling>=2.140",
-    "openai",
-    "httpx",
-    "tokenizers",
-    "huggingface_hub",
-    "sentence-transformers",
-    "bm25s",
-    "PyStemmer",
-    "pymupdf",
-    "numpy",
-    "fastapi",
-    "uvicorn",
-    "python-multipart",
-]
+# No dependency list: Parallax is deployed only as the Docker image, whose environments are pinned in src/parallax/requirements/.
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio", "pytest-cov", "ruff"]
