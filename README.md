@@ -21,7 +21,7 @@ Ask your PDFs anything. Get grounded answers, cited to the page, across every fi
 
 Building the image needs only Docker and works on any machine, GPU or not. Running it needs Linux,
 an NVIDIA GPU with 12 GB or more, a driver for CUDA 13 (580 or newer) and the NVIDIA Container Toolkit;
-the container refuses to start without a usable GPU.
+the container refuses to start without a usable GPU. The HTTP API is specified in [`openapi.yaml`](openapi.yaml).
 
 ```bash
 docker compose build       # or `docker build -t parallax .`; no GPU needed
@@ -29,11 +29,6 @@ docker compose up          # API on http://localhost:8000
 curl -F file=@Earnings_Report.pdf localhost:8000/ingest
 curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' localhost:8000/search
 ```
-
-## API
-
-The HTTP API is specified in [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1). A running server also serves
-interactive docs at [`/docs`](http://localhost:8000/docs).
 
 ## Dependencies
 
