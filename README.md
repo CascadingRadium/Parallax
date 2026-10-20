@@ -26,20 +26,14 @@ the container refuses to start without a usable GPU.
 ```bash
 docker compose build       # or `docker build -t parallax .`; no GPU needed
 docker compose up          # API on http://localhost:8000
-curl -F file=@Earnings_Report.pdf localhost:8000/pdfs
+curl -F file=@Earnings_Report.pdf localhost:8000/ingest
 curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' localhost:8000/search
 ```
 
-### HTTP API
+## API
 
-```text
-POST /pdfs          upload a PDF; it is ingested in the background
-GET  /pdfs          every PDF and its state: queued, parsing, ingesting, searchable or failed
-GET  /index         ingest progress
-POST /search        the answer and the pages it came from (503 while a PDF is being parsed)
-POST /retrieve      the matching passages, tables and images, without an answer (503 likewise)
-GET  /health        200 while the backend is up
-```
+The HTTP API is specified in [`openapi.yaml`](openapi.yaml) (OpenAPI 3.1). A running server also serves
+interactive docs at [`/docs`](http://localhost:8000/docs).
 
 ## Dependencies
 

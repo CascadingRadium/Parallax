@@ -118,7 +118,7 @@ def backend(settings, index):
 
 
 async def upload(client, name, data=None):
-    return await client.post("/pdfs", files={"file": (name, data or pdf_bytes(name), "application/pdf")})
+    return await client.post("/ingest", files={"file": (name, data or pdf_bytes(name), "application/pdf")})
 
 
 async def stop(service, client):
@@ -132,12 +132,12 @@ async def test_an_upload_is_searchable_only_once_its_ingest_is_complete(backend)
         r = await upload(client, "acme.pdf")
         assert r.status_code == 201 and r.json()["searchable"] is False
         await until(lambda: ingestor.calls)  # parsed, and LightRAG has started on it
-        assert (await client.get("/pdfs")).json()[0]["state"] == "ingesting"
+        assert (await client.get("/ingest")).json()["pdfs"][0]["state"] == "ingesting"
         r = await client.post("/search", json={"question": "who leads Acme?"})
         assert r.status_code == 409 and r.json()["detail"]["state"] == "ingesting"
         ingestor.gate.set()
         await until(lambda: service.pdf_status("acme.pdf").searchable)
-        index = (await client.get("/index")).json()
+        index = (await client.get("/ingest")).json()
         assert index["state"] == "ready" and index["counts"] == {"searchable": 1}
         r = await client.post("/search", json={"question": "who leads Acme?"})
         assert r.status_code == 200 and r.json()["answer"] == "Dana Whitfield [1]"

@@ -1,9 +1,8 @@
 """The HTTP API (FastAPI): upload PDFs, they ingest themselves, ask questions.
 
     GET  /health        200 while the LLM server answers and the ingest pipeline runs; 503 otherwise (restart the container)
-    POST /pdfs          upload a PDF; it is queued for ingest at once                                201
-    GET  /pdfs          the corpus, each PDF with its state (queued ... searchable, or failed)
-    GET  /index         the index state, PDFs per state, and every PDF
+    POST /ingest        upload a PDF; it is queued for ingest at once                                201
+    GET  /ingest        the index state, PDFs per state, and every PDF with its state (queued ... searchable, or failed)
     POST /search        answer + the pages it came from, over the searchable PDFs     409 until one is searchable, 503 while parsing
     POST /retrieve      retrieval only: entities, relations, chunks with pages        409 until one is searchable, 503 while parsing
     POST /rag           the answer and the full retrieval it was made from            409 until one is searchable, 503 while parsing
@@ -60,7 +59,11 @@ def create_app(settings: Settings | None = None, service: ParallaxService | None
         finally:
             await service.stop()
 
-    app = FastAPI(title="Parallax", lifespan=lifespan)
+    app = FastAPI(
+        title="Parallax",
+        description="HTTP API of Parallax: upload PDFs, they ingest themselves, ask questions grounded in the pages.",
+        lifespan=lifespan,
+    )
 
     def pdf_out(p: PdfStatus) -> PdfOut:
         return PdfOut(name=p.name, size_bytes=p.size_bytes, state=p.state, searchable=p.searchable, error=p.error)
@@ -79,7 +82,7 @@ def create_app(settings: Settings | None = None, service: ParallaxService | None
             raise HTTPException(503, "the LLM server or the ingest pipeline is down")
         return {"status": "ok"}
 
-    @app.post("/pdfs", response_model=PdfOut, status_code=201)
+    @app.post("/ingest", response_model=PdfOut, status_code=201)
     async def add_pdf(file: UploadFile = File(...)) -> PdfOut:
         try:
             name = service.add_pdf(file.filename or "", await file.read())
@@ -89,12 +92,8 @@ def create_app(settings: Settings | None = None, service: ParallaxService | None
             raise HTTPException(409, f"{e} is already in the corpus") from None
         return pdf_out(service.pdf_status(name))
 
-    @app.get("/pdfs", response_model=list[PdfOut])
-    async def list_pdfs() -> list[PdfOut]:
-        return [pdf_out(p) for p in service.status().pdfs]
-
-    @app.get("/index", response_model=IndexOut)
-    async def index_status() -> IndexOut:
+    @app.get("/ingest", response_model=IndexOut)
+    async def ingest_status() -> IndexOut:
         s = service.status()
         return IndexOut(state=s.state, counts=s.counts, pdfs=[pdf_out(p) for p in s.pdfs])
 
