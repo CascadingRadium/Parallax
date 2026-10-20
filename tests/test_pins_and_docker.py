@@ -82,17 +82,6 @@ def test_image_refuses_to_start_without_the_gpu_check():
     assert 'exec "$@"' in entrypoint
 
 
-def test_build_script_checks_the_gpu_before_and_after_building():
-    script = (ROOT / "docker" / "build.sh").read_text()
-    assert subprocess.run(["bash", "-n", str(ROOT / "docker" / "build.sh")]).returncode == 0
-    order = [
-        script.index(s)
-        for s in ("nvidia-smi -L", 'docker run --rm --gpus all "$CUDA_IMAGE"', "docker build -t", 'docker run --rm --gpus all "$TAG"')
-    ]
-    assert order == sorted(order)
-    assert "set -euo pipefail" in script
-
-
 def test_pins_and_requirements_ship_inside_the_package():
     from parallax.models import vllm_service
     from parallax.parsing import docling_service

@@ -19,11 +19,12 @@ Ask your PDFs anything. Get grounded answers, cited to the page, across every fi
 
 ## Quick start
 
-You need Linux, an NVIDIA GPU with 12 GB or more, a driver for CUDA 13 (580 or newer),
-Docker and the NVIDIA Container Toolkit.
+Building the image needs only Docker and works on any machine, GPU or not. Running it needs Linux,
+an NVIDIA GPU with 12 GB or more, a driver for CUDA 13 (580 or newer) and the NVIDIA Container Toolkit;
+the container refuses to start without a usable GPU.
 
 ```bash
-docker/build.sh            # fails outright if no usable GPU is found
+docker compose build       # or `docker build -t parallax .`; no GPU needed
 docker compose up          # API on http://localhost:8000
 curl -F file=@Earnings_Report.pdf localhost:8000/pdfs
 curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' localhost:8000/search

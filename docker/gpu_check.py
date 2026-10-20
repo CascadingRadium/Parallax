@@ -2,7 +2,7 @@
 
     /opt/vllm-venv/bin/python gpu_check.py
 
-Run by docker/build.sh after the build and by docker/entrypoint.sh on every container start.
+Run by docker/entrypoint.sh on every container start (building the image needs no GPU).
 """
 
 import sys
