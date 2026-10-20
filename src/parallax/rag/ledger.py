@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 FILE = "parallax_ledger.json"
@@ -47,7 +47,7 @@ class KgLedger:
             entry = data["pdfs"].setdefault(pdf, {"feature_ids": [], "ingested_at": ""})
             known = set(entry["feature_ids"])
             entry["feature_ids"] += [i for i in feature_ids if i not in known]
-            entry["ingested_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            entry["ingested_at"] = datetime.now(UTC).isoformat(timespec="seconds")
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_name(self.path.name + ".tmp")
             tmp.write_text(json.dumps(data))

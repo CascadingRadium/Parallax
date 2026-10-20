@@ -19,14 +19,14 @@ from pathlib import Path
 
 from parallax.config import Settings
 
-REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements" / "docling.txt"     # shipped inside the package
-_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # the health check is always local
+REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements" / "docling.txt"
+_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def _die_with_parent() -> None:
     """Linux: ask the kernel to SIGTERM this child if the parent dies (even by SIGKILL), so no docling-serve is orphaned."""
     try:
-        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)       # PR_SET_PDEATHSIG
+        ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
     except Exception:
         pass
 
@@ -36,8 +36,6 @@ class DoclingService:
         self.settings = settings
         self._proc: subprocess.Popen | None = None
         self.log_path = settings.data_dir / "logs" / "docling-serve.log"
-
-    # -- installation ------------------------------------------------------------------------------------------
 
     @property
     def executable(self) -> Path:
@@ -53,8 +51,6 @@ class DoclingService:
             subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
         subprocess.run([str(venv / "bin" / "pip"), "install", "-r", str(REQUIREMENTS)], check=True)
 
-    # -- process control ---------------------------------------------------------------------------------------
-
     def is_healthy(self) -> bool:
         try:
             with _NO_PROXY.open(f"{self.settings.docling_endpoint}/health", timeout=2) as r:
@@ -62,7 +58,7 @@ class DoclingService:
         except OSError:
             return False
 
-    def start(self) -> "DoclingService":
+    def start(self) -> DoclingService:
         """Start docling-serve and block until it answers /health. Does nothing if it is already up."""
         if self.is_healthy():
             return self
@@ -70,13 +66,15 @@ class DoclingService:
             raise RuntimeError(f"docling-serve is not installed in {self.settings.docling_venv}; call install()")
         s = self.settings
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, "DOCLING_SERVE_ENG_LOC_NUM_WORKERS": str(s.docling_workers),
-               "DOCLING_DEVICE": "cuda",
-               "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
         with self.log_path.open("ab") as log:
             self._proc = subprocess.Popen(
                 [str(self.executable), "run", "--host", s.docling_host, "--port", str(s.docling_port)],
-                stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True, preexec_fn=_die_with_parent)
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, **self.server_env()},
+                start_new_session=True,
+                preexec_fn=_die_with_parent,
+            )
         atexit.register(self.stop)
         deadline = time.monotonic() + s.docling_startup_timeout
         while time.monotonic() < deadline:
@@ -87,6 +85,16 @@ class DoclingService:
             time.sleep(1)
         self.stop()
         raise TimeoutError(f"docling-serve not healthy after {s.docling_startup_timeout}s; see {self.log_path}")
+
+    @staticmethod
+    def server_env() -> dict[str, str]:
+        """docling-serve's own variables: every model on the GPU (layout, tables and OCR), one conversion at a time."""
+        return {
+            "DOCLING_SERVE_ENG_LOC_NUM_WORKERS": "1",  # one conversion at a time: each takes the GPU
+            "DOCLING_DEVICE": "cuda",  # layout, table and OCR models
+            "DOCLING_NUM_THREADS": str(os.cpu_count() or 1),  # its CPU stages (PDF rendering) get every core
+            "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        }
 
     def stop(self) -> None:
         """Stop the server we started, with its worker processes (they share its process group). A server that was already
@@ -104,24 +112,27 @@ class DoclingService:
     @staticmethod
     def _signal_group(proc: subprocess.Popen, sig: int) -> None:
         try:
-            os.killpg(proc.pid, sig)                              # start_new_session made the server its own group leader
+            os.killpg(proc.pid, sig)
         except ProcessLookupError:
             pass
 
-    def __enter__(self) -> "DoclingService":
+    def __enter__(self) -> DoclingService:
         return self.start()
 
     def __exit__(self, *exc) -> None:
         self.stop()
 
-    # -- LightRAG ----------------------------------------------------------------------------------------------
-
     def lightrag_env(self) -> dict[str, str]:
         """The DOCLING_* variables LightRAG's Docling engine reads; apply with os.environ.update before building LightRAG."""
         ocr = "true" if self.settings.docling_ocr else "false"
-        poll = 5                                                   # seconds per poll (LightRAG's default); the budget is in polls
-        return {"DOCLING_ENDPOINT": self.settings.docling_endpoint, "DOCLING_DO_OCR": ocr, "DOCLING_FORCE_OCR": ocr,
-                "DOCLING_POLL_INTERVAL_SECONDS": str(poll), "DOCLING_MAX_POLLS": str(-(-self.settings.docling_timeout // poll))}
+        poll = 5  # seconds per poll (LightRAG's default); the budget is in polls
+        return {
+            "DOCLING_ENDPOINT": self.settings.docling_endpoint,
+            "DOCLING_DO_OCR": ocr,
+            "DOCLING_FORCE_OCR": ocr,
+            "DOCLING_POLL_INTERVAL_SECONDS": str(poll),
+            "DOCLING_MAX_POLLS": str(-(-self.settings.docling_timeout // poll)),
+        }
 
     def __repr__(self) -> str:
         state = "running" if self.is_healthy() else "stopped"

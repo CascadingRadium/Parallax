@@ -18,7 +18,7 @@ from parallax.rag.provenance import Evidence, Provenance, Relation
 @dataclass
 class Answer:
     text: str
-    evidence: list[Evidence] = field(default_factory=list)       # one per chunk in the model's context, with its pdf pages
+    evidence: list[Evidence] = field(default_factory=list)
     entities: list[str] = field(default_factory=list)
     relations: list[Relation] = field(default_factory=list)
 
@@ -33,13 +33,13 @@ class Chat:
         self.engine = engine
         self.provenance = provenance or Provenance.from_settings(engine.settings)
         self.mode = mode
-        self.history_turns = history_turns                  # question/answer pairs sent back to the model
+        self.history_turns = history_turns
         self.history: list[dict] = []
 
     async def ask(self, question: str) -> Answer:
         rag = self.engine.rag
         assert rag is not None, "start the engine first"
-        param = QueryParam(mode=self.mode, enable_rerank=False, conversation_history=self.history[-2 * self.history_turns:])
+        param = QueryParam(mode=self.mode, enable_rerank=False, conversation_history=self.history[-2 * self.history_turns :])
         result = await rag.aquery_llm(question, param)
         if result.get("status") == "failure":
             raise RuntimeError(f"query failed: {result.get('message') or 'unknown error'}")
@@ -47,9 +47,12 @@ class Chat:
         data = result.get("data") or {}
         join = self.provenance.join_chunks([c["chunk_id"] for c in data.get("chunks") or []])
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text}]
-        return Answer(text, sorted(join.evidence, key=lambda e: (e.document, e.pages, e.kind)),
-                      [e["entity_name"] for e in data.get("entities") or []],
-                      [(r["src_id"], r["tgt_id"]) for r in data.get("relationships") or []])
+        return Answer(
+            text,
+            sorted(join.evidence, key=lambda e: (e.document, e.pages, e.kind)),
+            [e["entity_name"] for e in data.get("entities") or []],
+            [(r["src_id"], r["tgt_id"]) for r in data.get("relationships") or []],
+        )
 
     def reset(self) -> None:
         self.history = []

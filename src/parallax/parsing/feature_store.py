@@ -14,8 +14,8 @@ from __future__ import annotations
 import json
 import os
 import threading
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 META_VERSION = 1
@@ -38,32 +38,43 @@ def pdf_of_feature(feature_id: str) -> str:
 @dataclass(frozen=True)
 class Feature:
     """One thing Docling found in a PDF: a block of text, a table, an image or an equation."""
+
     id: str
     pdf: str
-    seq: int                                              # 1, 2, 3 ... in reading order inside the PDF
-    type: str                                             # "text" | "table" | "image" | "equation"
-    pages: tuple[int, ...] = ()                           # 1-based pages it sits on
-    positions: tuple[tuple[int, tuple[float, ...]], ...] = ()   # (page, [x0, y0, x1, y1]); the origin is in the PDF's metadata
+    seq: int
+    type: str
+    pages: tuple[int, ...] = ()
+    positions: tuple[tuple[int, tuple[float, ...]], ...] = ()  # (page, [x0, y0, x1, y1]); the origin is in the PDF's metadata
     heading: str = ""
-    parents: tuple[str, ...] = ()                         # the headings above it, outermost first
-    text: str = ""                                        # the text; for a table, image or equation its caption
-    rows: tuple[tuple[str, ...], ...] | None = None       # a table's rows
-    html: str | None = None                               # a table stored as HTML instead of rows
-    image: str = ""                                       # an image's file, relative to the PDF's bundle folder
-    latex: str = ""                                       # an equation's LaTeX
-    self_ref: str = ""                                    # where it lives in Docling's own JSON, e.g. "#/tables/0"
+    parents: tuple[str, ...] = ()
+    text: str = ""
+    rows: tuple[tuple[str, ...], ...] | None = None
+    html: str | None = None
+    image: str = ""
+    latex: str = ""
+    self_ref: str = ""  # where it lives in Docling's own JSON, e.g. "#/tables/0"
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, d: dict) -> "Feature":
+    def from_dict(cls, d: dict) -> Feature:
         return cls(
-            id=d["id"], pdf=d["pdf"], seq=int(d["seq"]), type=d["type"], pages=tuple(d.get("pages", ())),
+            id=d["id"],
+            pdf=d["pdf"],
+            seq=int(d["seq"]),
+            type=d["type"],
+            pages=tuple(d.get("pages", ())),
             positions=tuple((int(p), tuple(float(v) for v in box)) for p, box in d.get("positions", ())),
-            heading=d.get("heading", ""), parents=tuple(d.get("parents", ())), text=d.get("text", ""),
+            heading=d.get("heading", ""),
+            parents=tuple(d.get("parents", ())),
+            text=d.get("text", ""),
             rows=None if d.get("rows") is None else tuple(tuple(map(str, r)) for r in d["rows"]),
-            html=d.get("html"), image=d.get("image", ""), latex=d.get("latex", ""), self_ref=d.get("self_ref", ""))
+            html=d.get("html"),
+            image=d.get("image", ""),
+            latex=d.get("latex", ""),
+            self_ref=d.get("self_ref", ""),
+        )
 
 
 class FeatureStore:
@@ -71,8 +82,6 @@ class FeatureStore:
         self.root = Path(root)
         self._lock = threading.Lock()
         self._meta: dict | None = None
-
-    # -- the pdf name -> feature ids mapping -----------------------------------------------------------------------
 
     def has(self, pdf: str) -> bool:
         return pdf in self._load()["pdfs"]
@@ -91,8 +100,6 @@ class FeatureStore:
 
     def __len__(self) -> int:
         return len(self._load()["pdfs"])
-
-    # -- the features ------------------------------------------------------------------------------------------------
 
     def features(self, pdf: str) -> list[Feature]:
         if not self.has(pdf):
@@ -115,8 +122,6 @@ class FeatureStore:
         """Where a bundle is written before it is committed."""
         return self.root / "bundles" / f"{pdf}.partial"
 
-    # -- writing -----------------------------------------------------------------------------------------------------
-
     def add(self, pdf: str, features: list[Feature], *, source_size: int = 0, bbox_origin: str = "") -> None:
         """Commit a PDF's features. The bundle must already be at `bundle_dir(pdf)`. Raises FeatureExists if the name is
         already stored: a name is never overwritten."""
@@ -130,11 +135,14 @@ class FeatureStore:
             db = self._db_path(pdf)
             db.parent.mkdir(parents=True, exist_ok=True)
             self._atomic_write(db, "".join(json.dumps(f.to_dict()) + "\n" for f in features))
-            meta["pdfs"][pdf] = {"feature_ids": ids, "count": len(ids), "source_size": source_size, "bbox_origin": bbox_origin,
-                                 "added_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-            self._atomic_write(self.root / "meta.json", json.dumps(meta))       # the commit point
-
-    # -- plumbing ----------------------------------------------------------------------------------------------------
+            meta["pdfs"][pdf] = {
+                "feature_ids": ids,
+                "count": len(ids),
+                "source_size": source_size,
+                "bbox_origin": bbox_origin,
+                "added_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            }
+            self._atomic_write(self.root / "meta.json", json.dumps(meta))  # the commit point
 
     def _db_path(self, pdf: str) -> Path:
         return self.root / "db" / f"{pdf}.jsonl"

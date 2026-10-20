@@ -29,16 +29,16 @@ PROCESSED, FAILED, NO_FEATURES = "processed", "failed", "no_features"
 @dataclass
 class DocResult:
     name: str
-    status: str                      # a LightRAG status ("processed", "failed", ...), "no_features", or "missing"
+    status: str  # a LightRAG status ("processed", "failed", ...), "no_features", or "missing"
     chunks: int = 0
     error: str = ""
-    skipped: bool = False            # already in the graph before this run (every feature id is in the ledger)
+    skipped: bool = False  # already in the graph before this run (every feature id is in the ledger)
 
 
 @dataclass
 class IngestReport:
     results: list[DocResult] = field(default_factory=list)
-    bm25: tuple[int, int] | None = None      # (entities, relations) indexed, if the BM25 indexes were rebuilt in this run
+    bm25: tuple[int, int] | None = None
 
     @property
     def processed(self) -> list[DocResult]:
@@ -53,8 +53,7 @@ class IngestReport:
         return [r for r in self.results if r.status != PROCESSED]
 
     def __repr__(self) -> str:
-        return (f"IngestReport({len(self.processed)} processed, {len(self.skipped)} skipped, "
-                f"{len(self.failed)} failed)")
+        return f"IngestReport({len(self.processed)} processed, {len(self.skipped)} skipped, {len(self.failed)} failed)"
 
 
 class Ingestor:
@@ -76,7 +75,7 @@ class Ingestor:
                 continue
             state[n] = ((await self._status(n)) or {}).get("status")
             if not self.ledger.pending(self.store.ids(n)) and state[n] == PROCESSED:
-                report.results.append(DocResult(n, PROCESSED, skipped=True))       # every feature id is in the ledger: skip
+                report.results.append(DocResult(n, PROCESSED, skipped=True))
             elif n not in corpus:
                 report.results.append(DocResult(n, FAILED, error="the PDF is not in the corpus"))
             else:
@@ -86,9 +85,13 @@ class Ingestor:
         new = [n for n in todo if state[n] is None]
         if new:
             await rag.apipeline_enqueue_documents(
-                [""] * len(new), file_paths=new, docs_format="pending_parse", parse_engine="docling",
-                process_options=settings.process_options)
-        if todo:                                                    # new, failed, or half-done after an interruption: all resumed
+                [""] * len(new),
+                file_paths=new,
+                docs_format="pending_parse",
+                parse_engine="docling",
+                process_options=settings.process_options,
+            )
+        if todo:  # new, failed, or half-done after an interruption: all resumed
             await rag.apipeline_process_enqueue_documents()
         finished = False
         for n in todo:
@@ -97,9 +100,10 @@ class Ingestor:
             if status == PROCESSED:
                 self.ledger.record(n, self.store.ids(n))
                 finished = True
-            report.results.append(DocResult(n, status, chunks=int((doc or {}).get("chunks_count") or 0),
-                                            error=(doc or {}).get("error_msg") or ""))
-        if finished or not Bm25Indexes.from_settings(settings).exists():     # the graph changed (or BM25 was never built)
+            report.results.append(
+                DocResult(n, status, chunks=int((doc or {}).get("chunks_count") or 0), error=(doc or {}).get("error_msg") or "")
+            )
+        if finished or not Bm25Indexes.from_settings(settings).exists():  # the graph changed (or BM25 was never built)
             report.bm25 = await asyncio.to_thread(Bm25Indexes.build, settings.kg_dir, settings.bm25_dir)
         return report
 
@@ -114,7 +118,7 @@ class Ingestor:
         if not is_bundle_valid(target, corpus.path(name)):
             shutil.rmtree(target, ignore_errors=True)
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(self.store.bundle_dir(name), target)         # a copy: LightRAG wipes a bundle it finds invalid
+            shutil.copytree(self.store.bundle_dir(name), target)  # a copy: LightRAG wipes a bundle it finds invalid
         if not (docling_dir / name).exists() and not (docling_dir / PARSED_DIR_NAME / name).exists():
             shutil.copy2(corpus.path(name), docling_dir / name)
 

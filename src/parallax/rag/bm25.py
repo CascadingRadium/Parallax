@@ -46,7 +46,7 @@ class _Index:
         self.folder = folder
         self._bm25: bm25s.BM25 | None = None
         self._rows: list[dict] | None = None
-        self._stamp: int | None = None               # rows.json modification time: a rebuild replaces the files under us
+        self._stamp: int | None = None  # rows.json modification time: a rebuild replaces the files under us
 
     @staticmethod
     def build(folder: Path, rows: list[dict], texts: list[str]) -> int:
@@ -63,7 +63,7 @@ class _Index:
             index.save(tmp)
         (tmp / "rows.json").write_text(json.dumps(rows))
         shutil.rmtree(folder, ignore_errors=True)
-        tmp.rename(folder)                                          # swap in whole: a search never sees a half-written index
+        tmp.rename(folder)  # swap in whole: a search never sees a half-written index
         return len(rows)
 
     def search(self, query: str, k: int) -> list[tuple[dict, float]]:
@@ -81,7 +81,7 @@ class _Index:
         if not any(q.ids):
             return []
         docs, scores = self._bm25.retrieve(q, k=min(k, len(self._rows)), show_progress=False)
-        return [(self._rows[int(d)], float(s)) for d, s in zip(docs[0], scores[0]) if s > 0]
+        return [(self._rows[int(d)], float(s)) for d, s in zip(docs[0], scores[0], strict=True) if s > 0]
 
 
 class Bm25Indexes:
@@ -91,7 +91,7 @@ class Bm25Indexes:
         self._relations = _Index(self.dir / "relations")
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> "Bm25Indexes":
+    def from_settings(cls, settings: Settings) -> Bm25Indexes:
         return cls(settings.bm25_dir)
 
     @staticmethod
@@ -101,10 +101,14 @@ class Bm25Indexes:
         out.mkdir(parents=True, exist_ok=True)
         ents = _rows(kg / "vdb_entities.json")
         rels = _rows(kg / "vdb_relationships.json")
-        n_e = _Index.build(out / "entities", [{"id": r["__id__"], "name": r.get("entity_name", "")} for r in ents],
-                           [r.get("content", "") for r in ents])
-        n_r = _Index.build(out / "relations", [{"id": r["__id__"], "src": r.get("src_id", ""), "tgt": r.get("tgt_id", "")} for r in rels],
-                           [r.get("content", "") for r in rels])
+        n_e = _Index.build(
+            out / "entities", [{"id": r["__id__"], "name": r.get("entity_name", "")} for r in ents], [r.get("content", "") for r in ents]
+        )
+        n_r = _Index.build(
+            out / "relations",
+            [{"id": r["__id__"], "src": r.get("src_id", ""), "tgt": r.get("tgt_id", "")} for r in rels],
+            [r.get("content", "") for r in rels],
+        )
         return n_e, n_r
 
     def exists(self) -> bool:

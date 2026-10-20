@@ -36,15 +36,15 @@ class RagEngine:
         self.embedder = Embedder(self.settings)
         self.rag: LightRAG | None = None
 
-    async def start(self) -> "RagEngine":
+    async def start(self) -> RagEngine:
         s = self.settings
         for d in (s.pdf_dir, s.docling_dir, s.kg_dir):
             d.mkdir(parents=True, exist_ok=True)
         try:
-            os.environ.update(self.docling.lightrag_env())          # LightRAG checks cached Docling bundles against these
+            os.environ.update(self.docling.lightrag_env())  # LightRAG checks cached Docling bundles against these
             if self.parse:
                 await asyncio.to_thread(self.docling.start)
-            os.environ["INPUT_DIR"] = str(s.docling_dir)       # where LightRAG looks for the PDFs it parses
+            os.environ["INPUT_DIR"] = str(s.docling_dir)  # where LightRAG looks for the PDFs it parses
             if self.serve_llm:
                 await asyncio.to_thread(self.vllm.start)
             await asyncio.to_thread(self.embedder.load)
@@ -59,17 +59,17 @@ class RagEngine:
         s, llm = self.settings, self.llm.lightrag_func()
         return LightRAG(
             working_dir=str(s.kg_dir),
-            llm_model_func=llm,                               # extract, keyword and query roles
+            llm_model_func=llm,  # extract, keyword and query roles
             llm_model_name=s.llm_id,
-            role_llm_configs={"vlm": RoleLLMConfig(func=llm, max_async=s.llm_max_async)},
+            role_llm_configs={"vlm": RoleLLMConfig(func=llm, max_async=s.llm_max_seqs)},
             vlm_process_enable=s.vlm_enabled,
-            llm_model_max_async=s.llm_max_async,
+            llm_model_max_async=s.llm_max_seqs,
             default_llm_timeout=s.llm_timeout,
             embedding_func=self.embedder.lightrag_func(),
             tokenizer=self.llm.tokenizer,
-            max_parallel_insert=s.max_parallel_docs,          # documents in flight; their chunks share the LLM slots
-            max_parallel_parse_docling=1,                     # a cache hit: the bundle comes from the feature DB
-            max_parallel_analyze=s.max_parallel_docs,         # image/table descriptions (VLM), per document
+            max_parallel_insert=s.max_parallel_docs,
+            max_parallel_parse_docling=1,  # a cache hit: the bundle comes from the feature DB
+            max_parallel_analyze=s.max_parallel_docs,
         )
 
     async def stop(self) -> None:
@@ -92,7 +92,7 @@ class RagEngine:
                     finally:
                         gc.collect()
 
-    async def __aenter__(self) -> "RagEngine":
+    async def __aenter__(self) -> RagEngine:
         return await self.start()
 
     async def __aexit__(self, *exc) -> None:

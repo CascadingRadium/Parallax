@@ -19,10 +19,10 @@ KINDS = {"block": "text", "table": "table", "drawing": "image", "equation": "equ
 
 @dataclass(frozen=True)
 class Citation:
-    document: str                 # PDF filename
-    pages: tuple[int, ...]        # 1-based page numbers, sorted; empty when the sidecar has no position for the chunk
-    kind: str                     # "text", "table", "image" or "equation"
-    excerpt: str = ""             # start of the chunk text
+    document: str
+    pages: tuple[int, ...]  # 1-based page numbers, sorted; empty when the sidecar has no position for the chunk
+    kind: str
+    excerpt: str = ""
 
     def __str__(self) -> str:
         pages = ", ".join(map(str, self.pages))
@@ -34,7 +34,7 @@ class PageIndex:
 
     def __init__(self, docling_dir: str | Path):
         self.parsed_root = Path(docling_dir) / PARSED_DIR_NAME
-        self._cache: dict[str, dict] = {}        # every PDF's sidecar, kept: a scan across hundreds of PDFs must not reload them
+        self._cache: dict[str, dict] = {}  # every PDF's sidecar, kept: a scan across hundreds of PDFs must not reload them
 
     def cite(self, document: str, chunk: dict) -> Citation:
         """The Citation for a LightRAG text-chunk record (its `sidecar.refs` and `content`)."""
@@ -47,8 +47,6 @@ class PageIndex:
         kinds = {KINDS.get(r.get("type"), "text") for r in refs} or {"text"}
         kind = "text" if "text" in kinds else sorted(kinds)[0]
         return Citation(document, tuple(sorted(pages)), kind, " ".join((chunk.get("content") or "").split())[:200])
-
-    # -- block-level lookups (the sidecar hops of the provenance chain) ----------------------------------------
 
     def blocks_of_ref(self, document: str, ref_type: str, ref_id: str) -> list[str]:
         """The text block a sidecar ref lives in: a block is itself, a table or drawing points at its block."""
@@ -74,7 +72,7 @@ class PageIndex:
 
     def _load(self, document: str) -> dict:
         """{"positions": block id -> [(page, bbox, origin)], "pages": block id -> page set,
-            "owner": table/drawing id -> block id}; empty if the PDF has no sidecar."""
+        "owner": table/drawing id -> block id}; empty if the PDF has no sidecar."""
         if document not in self._cache:
             self._cache[document] = self._read_sidecar(document)
         return self._cache[document]
@@ -91,15 +89,17 @@ class PageIndex:
                 if row.get("type") == "meta":
                     doc_origin = (row.get("bbox_attributes") or {}).get("origin", "")
                 elif row.get("type") == "content":
-                    found = [(int(p["anchor"]), tuple(float(v) for v in p.get("range") or ()), p.get("origin") or doc_origin)
-                             for p in row.get("positions", [])
-                             if p.get("type") == "bbox" and str(p.get("anchor", "")).isdigit()]
+                    found = [
+                        (int(p["anchor"]), tuple(float(v) for v in p.get("range") or ()), p.get("origin") or doc_origin)
+                        for p in row.get("positions", [])
+                        if p.get("type") == "bbox" and str(p.get("anchor", "")).isdigit()
+                    ]
                     out["positions"][row["blockid"]] = found
                     out["pages"][row["blockid"]] = {page for page, _, _ in found}
         for name, key in (("drawings", "drawings"), ("tables", "tables")):
             for f in folder.glob(f"*.{name}.json"):
                 items = json.loads(f.read_text()).get(key, {})
-                for item in (items.values() if isinstance(items, dict) else items):     # keyed by id, or a plain list
+                for item in items.values() if isinstance(items, dict) else items:
                     out["owner"][item["id"]] = item.get("blockid")
                     if name == "drawings" and item.get("path"):
                         item = {**item, "file": str(folder / item["path"])}

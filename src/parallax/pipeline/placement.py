@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import dataclasses
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from parallax.config import Settings
 
@@ -30,7 +30,7 @@ class Placement:
     vram_gb: int
 
     @classmethod
-    def of(cls, vram_gb: int) -> "Placement":
+    def of(cls, vram_gb: int) -> Placement:
         if vram_gb < MIN_VRAM_GB:
             raise UnsupportedGpu(f"the GPU has {vram_gb} GB VRAM: less than the {MIN_VRAM_GB} GB Parallax needs")
         return cls(vram_gb)
@@ -44,18 +44,23 @@ class Placement:
         return self.mode == RESIDENT
 
     def settings(self, s: Settings) -> Settings:
-        """`llm_gpu_memory` is vLLM's share of a 12 GB card. In resident mode it is rescaled so vLLM takes the same amount of a bigger one."""
+        """`llm_gpu_memory` is always vLLM's share of a 12 GB card, the user's value included. In resident mode it is rescaled so
+        vLLM takes the same GiB of a bigger one, and Docling the rest."""
         if not self.resident:
             return s
-        share = int(s.llm_gpu_memory * MIN_VRAM_GB / self.vram_gb * 100 + 1e-9) / 100         # rounded down: never more than that
+        share = int(s.llm_gpu_memory * MIN_VRAM_GB / self.vram_gb * 100 + 1e-9) / 100  # rounded down: never more than that
         return dataclasses.replace(s, llm_gpu_memory=share)
 
 
 def _total_mib() -> int:
     """GPU 0's total memory in MiB, from nvidia-smi: asking CUDA would put a context on the GPU in this process."""
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits", "-i", "0"],
-                             capture_output=True, text=True, timeout=30)
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits", "-i", "0"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
     except (OSError, subprocess.TimeoutExpired) as e:
         raise UnsupportedGpu(f"no NVIDIA GPU found: nvidia-smi did not run ({type(e).__name__})") from None
     if out.returncode != 0 or not out.stdout.strip():

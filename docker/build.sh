@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# Build the parallax image, failing outright if there is no usable GPU.
-#
-#   docker/build.sh [tag] [docker build args...]      e.g. docker/build.sh parallax:latest --build-arg BAKE_MODELS=false
-#
-# `docker build` itself never sees a GPU, so the checks run around it:
-#   1. before: the host has an NVIDIA GPU, a driver new enough for CUDA 13, and Docker can pass the GPU into a container
-#   2. after:  the built image runs a CUDA kernel from its vLLM environment (docker/gpu_check.py); if not, the image is removed
+# usage: docker/build.sh [tag] [docker build args...]
+# `docker build` never sees a GPU, so the GPU is checked on the host before the build and in the image after it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 TAG="${1:-parallax:latest}"
 shift || true
 CUDA_IMAGE="nvidia/cuda:13.0.3-base-ubuntu24.04"
-MIN_DRIVER=580                                                     # CUDA 13.0 needs driver >= 580
+MIN_DRIVER=580  # CUDA 13.0 needs driver >= 580
 
 fail() { echo "build.sh: FAILED: $*" >&2; exit 1; }
 

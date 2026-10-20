@@ -33,16 +33,15 @@ from lightrag.constants import GRAPH_FIELD_SEP
 from parallax.config import Settings
 from parallax.rag.citations import KINDS, PageIndex
 
-PageRef = tuple[str, int]                      # (PDF filename, 1-based page)
-Relation = tuple[str, str]                     # two entity names; relations are undirected
-Item = str | Relation                          # an entity name or a relation
+PageRef = tuple[str, int]  # (PDF filename, 1-based page)
+Relation = tuple[str, str]  # two entity names; relations are undirected
+Item = str | Relation
 
-
-# -- the small types ------------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class SidecarRef:
     """A pointer from a chunk into the Docling sidecar: a text `block`, a `table`, a `drawing` or an `equation`."""
+
     type: str
     id: str
 
@@ -50,17 +49,18 @@ class SidecarRef:
 @dataclass(frozen=True)
 class Chunk:
     id: str
-    document: str                               # the PDF filename
-    kind: str                                   # "text", "table", "image" or "equation"
-    text: str                                   # the chunk text; for tables and images, the model's description
+    document: str
+    kind: str
+    text: str
     tokens: int
-    order: int                                  # position among the document's chunks
+    order: int
     refs: tuple[SidecarRef, ...]
 
 
 @dataclass(frozen=True)
 class Location:
     """One place on a page. `bbox` is [x0, y0, x1, y1] in PDF points; `origin` says where (0, 0) is (e.g. LEFTBOTTOM)."""
+
     document: str
     page: int
     bbox: tuple[float, ...]
@@ -70,6 +70,7 @@ class Location:
 @dataclass(frozen=True)
 class Evidence:
     """Where something came from: one PDF, one or more pages. `chunk_id` is empty for gold evidence from a dataset."""
+
     document: str
     pages: tuple[int, ...]
     chunk_id: str = ""
@@ -86,6 +87,7 @@ class Evidence:
 @dataclass(frozen=True)
 class TableContent:
     """A table as parsed from the PDF. `rows` is empty when the sidecar did not store it as JSON; `raw` is always the original."""
+
     rows: tuple[tuple[str, ...], ...]
     caption: str = ""
     footnotes: tuple[str, ...] = ()
@@ -95,6 +97,7 @@ class TableContent:
 @dataclass(frozen=True)
 class ImageContent:
     """An image cropped from the PDF: the file on disk and its type."""
+
     path: Path
     mime: str
     caption: str = ""
@@ -107,6 +110,7 @@ class ImageContent:
 class ChunkContent:
     """A chunk with its actual content: `text` (for a table or image chunk, the model's description of it), the real
     table rows, the real image files, and where it is in which PDF."""
+
     chunk_id: str
     document: str
     pages: tuple[int, ...]
@@ -119,6 +123,7 @@ class ChunkContent:
 @dataclass(frozen=True)
 class Link:
     """One row of a join: this item -> this chunk -> this evidence."""
+
     item: Item
     chunk_id: str
     evidence: Evidence
@@ -127,8 +132,8 @@ class Link:
 @dataclass
 class Join:
     links: list[Link] = field(default_factory=list)
-    unknown_items: list[Item] = field(default_factory=list)      # asked for, not in the graph
-    unresolved_chunks: list[str] = field(default_factory=list)   # chunk ids with no chunk record
+    unknown_items: list[Item] = field(default_factory=list)
+    unresolved_chunks: list[str] = field(default_factory=list)
 
     @property
     def chunk_ids(self) -> list[str]:
@@ -153,8 +158,9 @@ class Join:
 @dataclass(frozen=True)
 class Trace:
     """Every hop for one entity or relation, ready to print."""
+
     item: Item
-    steps: tuple[tuple[Chunk, tuple[str, ...], tuple[Location, ...]], ...]   # (chunk, block ids, locations)
+    steps: tuple[tuple[Chunk, tuple[str, ...], tuple[Location, ...]], ...]  # (chunk, block ids, locations)
 
     def __str__(self) -> str:
         head = self.item if isinstance(self.item, str) else f"{self.item[0]} -- {self.item[1]}"
@@ -173,18 +179,17 @@ def page_recall(retrieved: set[PageRef], gold: set[PageRef]) -> float:
     return len(retrieved & gold) / len(gold) if gold else 1.0
 
 
-# -- the API --------------------------------------------------------------------------------------------------
-
 class Provenance:
     def __init__(self, kg_dir: str | Path, docling_dir: str | Path):
         self.kg_dir = Path(kg_dir)
         self.sidecar = PageIndex(docling_dir)
         self._entity_chunks: dict[str, list[str]] = {
-            name: rec.get("chunk_ids", []) for name, rec in self._read("kv_store_entity_chunks.json").items()}
+            name: rec.get("chunk_ids", []) for name, rec in self._read("kv_store_entity_chunks.json").items()
+        }
         self._relation_chunks: dict[Relation, list[str]] = {}
         for key, rec in self._read("kv_store_relation_chunks.json").items():
             ends = key.split(GRAPH_FIELD_SEP, 1)
-            if len(ends) == 2:                                          # a key that is not "A<SEP>B" is not a relation
+            if len(ends) == 2:  # a key that is not "A<SEP>B" is not a relation
                 self._relation_chunks[self._key(*ends)] = rec.get("chunk_ids", [])
         self._records: dict[str, dict] = self._read("kv_store_text_chunks.json")
         self._chunks: dict[str, Chunk | None] = {}
@@ -193,10 +198,8 @@ class Provenance:
         self._by_page: dict[PageRef, list[str]] | None = None
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> "Provenance":
+    def from_settings(cls, settings: Settings) -> Provenance:
         return cls(settings.kg_dir, settings.docling_dir)
-
-    # ---- hop 1: graph <-> chunk ids ----------------------------------------------------------------------
 
     def entities(self) -> list[str]:
         return sorted(self._entity_chunks)
@@ -216,8 +219,6 @@ class Provenance:
     def relations_of_chunk(self, chunk_id: str) -> list[Relation]:
         return list(self._reverse_index()[1].get(chunk_id, []))
 
-    # ---- hop 2: chunk id <-> chunk -----------------------------------------------------------------------
-
     def chunk(self, chunk_id: str) -> Chunk | None:
         if chunk_id not in self._chunks:
             rec = self._records.get(chunk_id)
@@ -231,12 +232,11 @@ class Provenance:
     def chunks_of_document(self, document: str) -> list[str]:
         if self._by_document is None:
             self._by_document = {}
-            for cid in sorted(self._records, key=lambda i: (self._records[i].get("file_path", ""),
-                                                            self._records[i].get("chunk_order_index", 0))):
+            for cid in sorted(
+                self._records, key=lambda i: (self._records[i].get("file_path", ""), self._records[i].get("chunk_order_index", 0))
+            ):
                 self._by_document.setdefault(self._records[cid].get("file_path", ""), []).append(cid)
         return list(self._by_document.get(document, []))
-
-    # ---- hop 3: chunk <-> sidecar refs <-> blocks --------------------------------------------------------
 
     def refs_of_chunk(self, chunk_id: str) -> list[SidecarRef]:
         c = self.chunk(chunk_id)
@@ -250,11 +250,8 @@ class Provenance:
         found = [b for r in c.refs for b in self.sidecar.blocks_of_ref(c.document, r.type, r.id)]
         return list(dict.fromkeys(found))
 
-    # ---- hops 4-5: block / chunk <-> where on the page ---------------------------------------------------
-
     def locations_of_block(self, document: str, block_id: str) -> list[Location]:
-        return [Location(document, page, bbox, origin)
-                for page, bbox, origin in self.sidecar.positions_of_block(document, block_id)]
+        return [Location(document, page, bbox, origin) for page, bbox, origin in self.sidecar.positions_of_block(document, block_id)]
 
     def locations_of_chunk(self, chunk_id: str) -> list[Location]:
         """Every page position of the chunk's blocks. A table or image chunk gets its block's positions, which can
@@ -274,8 +271,6 @@ class Provenance:
                     self._by_page.setdefault((c.document, p), []).append(cid)
         return list(self._by_page.get((document, page), []))
 
-    # ---- hop 6: chunk -> its actual content ---------------------------------------------------------------
-
     def content_of_chunk(self, chunk_id: str) -> ChunkContent | None:
         """The chunk's real content from the Docling sidecar: its table rows, its image files, its text, and the PDF pages."""
         c = self.chunk(chunk_id)
@@ -289,8 +284,6 @@ class Provenance:
                 if d.get("file") and Path(d["file"]).exists():
                     images.append(ImageContent(Path(d["file"]), mimetypes.guess_type(d["file"])[0] or "image/png", d.get("caption", "")))
         return ChunkContent(chunk_id, c.document, self.pages_of_chunk(chunk_id), c.kind, c.text, tuple(tables), tuple(images))
-
-    # ---- composites ---------------------------------------------------------------------------------------
 
     def evidence_of_chunk(self, chunk_id: str) -> Evidence | None:
         c = self.chunk(chunk_id)
@@ -311,8 +304,9 @@ class Provenance:
     def join(self, entities: list[str] = (), relations: list[Relation] = ()) -> Join:
         """Entities and relations -> their chunks -> evidence, as rows, with whatever could not be resolved listed."""
         out = Join()
-        rows = [(e, self._entity_chunks.get(e)) for e in entities] + \
-               [(self._key(*r), self._relation_chunks.get(self._key(*r))) for r in relations]
+        rows = [(e, self._entity_chunks.get(e)) for e in entities] + [
+            (self._key(*r), self._relation_chunks.get(self._key(*r))) for r in relations
+        ]
         for item, chunk_ids in rows:
             if chunk_ids is None:
                 out.unknown_items.append(item)
@@ -343,13 +337,18 @@ class Provenance:
     def trace_relation(self, a: str, b: str) -> Trace:
         return self._trace(self._key(a, b), self.chunks_of_relation(a, b))
 
-    # ---- plumbing -----------------------------------------------------------------------------------------
-
     def _build_chunk(self, chunk_id: str, rec: dict) -> Chunk:
         refs = tuple(SidecarRef(r.get("type", ""), r.get("id", "")) for r in (rec.get("sidecar") or {}).get("refs") or [])
         kinds = {KINDS.get(r.type, "text") for r in refs} or {"text"}
-        return Chunk(chunk_id, rec.get("file_path", ""), "text" if "text" in kinds else sorted(kinds)[0],
-                     rec.get("content", ""), int(rec.get("tokens") or 0), int(rec.get("chunk_order_index") or 0), refs)
+        return Chunk(
+            chunk_id,
+            rec.get("file_path", ""),
+            "text" if "text" in kinds else sorted(kinds)[0],
+            rec.get("content", ""),
+            int(rec.get("tokens") or 0),
+            int(rec.get("chunk_order_index") or 0),
+            refs,
+        )
 
     @staticmethod
     def _table(t: dict) -> TableContent:
@@ -394,5 +393,4 @@ class Provenance:
         return json.loads(path.read_text()) if path.exists() else {}
 
     def __repr__(self) -> str:
-        return (f"Provenance({len(self._entity_chunks)} entities, {len(self._relation_chunks)} relations, "
-                f"{len(self._records)} chunks)")
+        return f"Provenance({len(self._entity_chunks)} entities, {len(self._relation_chunks)} relations, {len(self._records)} chunks)"

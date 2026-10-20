@@ -29,22 +29,42 @@ from parallax.config import Settings
 from parallax.models.pins import revision_of
 from parallax.parsing.docling_service import _die_with_parent
 
-REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements" / "vllm.txt"        # shipped inside the package
+REQUIREMENTS = Path(__file__).resolve().parents[1] / "requirements" / "vllm.txt"
 # FlashInfer's sampler is compiled on first use and needs CUDA headers the venv does not have; greedy decoding does not need it
 SERVER_ENV = {"VLLM_USE_FLASHINFER_SAMPLER": "0"}
-_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # the health check is always local
+_NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def serve_args(settings: Settings) -> list[str]:
     """`vllm serve` arguments (everything after the executable)."""
     s = settings
-    return ["serve", s.llm_id, "--revision", s.llm_revision or revision_of(s.llm_id),
-            "--served-model-name", s.llm_served_name, "--host", s.llm_host, "--port", str(s.llm_port),
-            "--max-num-seqs", str(s.llm_max_seqs), "--max-model-len", str(s.llm_max_model_len),
-            "--max-num-batched-tokens", str(s.llm_max_batched_tokens), "--enable-chunked-prefill",
-            "--limit-mm-per-prompt", json.dumps({"image": s.llm_max_images, "video": 0}),
-            "--mm-processor-kwargs", json.dumps({"max_pixels": s.llm_max_pixels}),
-            "--gpu-memory-utilization", str(s.llm_gpu_memory), "--reasoning-parser", "qwen3"]
+    return [
+        "serve",
+        s.llm_id,
+        "--revision",
+        s.llm_revision or revision_of(s.llm_id),
+        "--served-model-name",
+        s.llm_served_name,
+        "--host",
+        s.llm_host,
+        "--port",
+        str(s.llm_port),
+        "--max-num-seqs",
+        str(s.llm_max_seqs),
+        "--max-model-len",
+        str(s.llm_max_model_len),
+        "--max-num-batched-tokens",
+        str(s.llm_max_batched_tokens),
+        "--enable-chunked-prefill",
+        "--limit-mm-per-prompt",
+        json.dumps({"image": s.llm_max_images, "video": 0}),
+        "--mm-processor-kwargs",
+        json.dumps({"max_pixels": s.llm_max_pixels}),
+        "--gpu-memory-utilization",
+        str(s.llm_gpu_memory),
+        "--reasoning-parser",
+        "qwen3",
+    ]
 
 
 class VllmService:
@@ -52,8 +72,6 @@ class VllmService:
         self.settings = settings
         self._proc: subprocess.Popen | None = None
         self.log_path = settings.data_dir / "logs" / "vllm.log"
-
-    # -- installation ------------------------------------------------------------------------------------------
 
     @property
     def executable(self) -> Path:
@@ -69,8 +87,6 @@ class VllmService:
             subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
         subprocess.run([str(venv / "bin" / "pip"), "install", "-r", str(REQUIREMENTS)], check=True)
 
-    # -- process control ---------------------------------------------------------------------------------------
-
     def is_healthy(self) -> bool:
         try:
             with _NO_PROXY.open(f"{self.settings.llm_endpoint}/health", timeout=2) as r:
@@ -78,7 +94,7 @@ class VllmService:
         except OSError:
             return False
 
-    def start(self) -> "VllmService":
+    def start(self) -> VllmService:
         """Start the server and block until it answers /health. Does nothing if one is already up."""
         if self.is_healthy():
             return self
@@ -86,8 +102,14 @@ class VllmService:
             raise RuntimeError(f"vLLM is not installed in {self.settings.vllm_venv}; call install()")
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("ab") as log:
-            self._proc = subprocess.Popen([str(self.executable), *serve_args(self.settings)], stdout=log, stderr=subprocess.STDOUT,
-                                          env={**os.environ, **SERVER_ENV}, start_new_session=True, preexec_fn=_die_with_parent)
+            self._proc = subprocess.Popen(
+                [str(self.executable), *serve_args(self.settings)],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, **SERVER_ENV},
+                start_new_session=True,
+                preexec_fn=_die_with_parent,
+            )
         atexit.register(self.stop)
         deadline = time.monotonic() + self.settings.llm_startup_timeout
         while time.monotonic() < deadline:
@@ -111,7 +133,7 @@ class VllmService:
             _signal_group(proc.pid, signal.SIGKILL)
             _group_gone(proc, 30)
 
-    def __enter__(self) -> "VllmService":
+    def __enter__(self) -> VllmService:
         return self.start()
 
     def __exit__(self, *exc) -> None:
@@ -124,7 +146,7 @@ class VllmService:
 
 def _signal_group(pgid: int, sig: int) -> None:
     try:
-        os.killpg(pgid, sig)                                      # start_new_session made the server its own group leader
+        os.killpg(pgid, sig)
     except ProcessLookupError:
         pass
 
@@ -133,7 +155,7 @@ def _group_gone(proc: subprocess.Popen, timeout: float) -> bool:
     """Wait until the server and every process in its group have exited."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        proc.poll()                                               # reap the leader so it does not linger as a zombie
+        proc.poll()  # reap the leader so it does not linger as a zombie
         try:
             os.killpg(proc.pid, 0)
         except ProcessLookupError:

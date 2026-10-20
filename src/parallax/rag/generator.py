@@ -56,10 +56,15 @@ class Generator:
         relations = [clean(f"- {r.src} -- {r.tgt}: {r.description}") for r in retrieval.relations]
         passages = [f"[{i}] {c.evidence}\n{clean(c.text)}" for i, c in enumerate(retrieval.chunks, 1)]
         question = f"Question: {retrieval.question}\nAnswer:"
-        cost = lambda items: [self._tokens(x) + 1 for x in items]            # +1 for the newline that joins items
+
+        def cost(items):
+            return [self._tokens(x) + 1 for x in items]  # +1 for the newline that joins items
+
         sizes = {"e": cost(entities), "r": cost(relations), "p": cost(passages)}
-        total = self._tokens(self._render([], [], [], question) + "Entities:\nRelations:\nSource passages:\n") + sum(map(sum, sizes.values()))
-        while total > self.context_tokens:                                   # one pass: no re-tokenizing the whole prompt
+        total = self._tokens(self._render([], [], [], question) + "Entities:\nRelations:\nSource passages:\n") + sum(
+            map(sum, sizes.values())
+        )
+        while total > self.context_tokens:
             if relations:
                 relations.pop()
                 total -= sizes["r"].pop()

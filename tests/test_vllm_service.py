@@ -30,6 +30,7 @@ def test_stop_waits_until_the_whole_process_group_is_gone(tmp_path):
     import subprocess
 
     from parallax.models.vllm_service import VllmService
+
     service = VllmService(Settings(data_dir=tmp_path))
     service._proc = subprocess.Popen(["bash", "-c", "sleep 300 & wait"], start_new_session=True)
     pgid = service._proc.pid
@@ -46,6 +47,7 @@ def test_start_refuses_without_the_venv(tmp_path):
     import pytest
 
     from parallax.models.vllm_service import VllmService
+
     service = VllmService(Settings(data_dir=tmp_path, vllm_venv=tmp_path / "none", llm_port=1))
     with pytest.raises(RuntimeError, match="not installed"):
         service.start()

@@ -32,8 +32,8 @@ class RetrievedRelation:
 @dataclass(frozen=True)
 class RetrievedChunk:
     chunk_id: str
-    text: str                       # the chunk text; for a table or image, the model's description of it
-    evidence: Evidence              # the PDF, its pages and the chunk kind
+    text: str  # the chunk text; for a table or image, the model's description of it
+    evidence: Evidence
 
 
 @dataclass
@@ -66,6 +66,9 @@ class LightRagRetriever:
         return Retrieval(
             question,
             [RetrievedEntity(e["entity_name"], e.get("entity_type", ""), e.get("description", "")) for e in data.get("entities") or []],
-            [RetrievedRelation(r["src_id"], r["tgt_id"], r.get("description", ""), r.get("keywords", ""))
-             for r in data.get("relationships") or []],
-            chunks)
+            [
+                RetrievedRelation(r["src_id"], r["tgt_id"], r.get("description", ""), r.get("keywords", ""))
+                for r in data.get("relationships") or []
+            ],
+            chunks,
+        )

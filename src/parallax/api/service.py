@@ -10,7 +10,8 @@ extracts the knowledge graph with the vLLM server. Turns are greedy: a worker ke
 How the two servers share the card depends on its VRAM (see pipeline/placement.py): under 12 GB the service does not start;
 with 12 to 16 GB a GpuHandoff gives the GPU to one server at a time, vLLM by default, docling-serve for Docling's turns, and a
 question that arrives during a Docling turn is rejected (GpuBusy); with 16 GB or more both stay on the GPU, only their
-compute alternates, and no question is rejected. A PDF moves through
+compute alternates, and no question is rejected. To make fewer swaps, Docling takes the GPU only for a PDF it must really
+parse, and in swap mode waits SWAP_SETTLE seconds after an upload so that uploads close together share one turn. A PDF moves through
 
     queued -> parsing -> parsed -> ingesting -> searchable        (or failed, with the reason)
 
@@ -32,8 +33,8 @@ from pathlib import Path
 from parallax.config import Settings
 from parallax.corpus import Corpus, pdf_name
 from parallax.parsing.features import DoclingFeatures
-from parallax.pipeline import Gpu, GpuBusy, GpuHandoff, Pipeline, Placement, detect_placement
-from parallax.pipeline.handoff import BOTH, LLM
+from parallax.pipeline import Gpu, GpuBusy, GpuHandoff, Pipeline, Placement, detect_placement  # noqa: F401  (GpuBusy is re-exported to api.app)
+from parallax.pipeline.handoff import DOCLING
 from parallax.rag.bm25 import Bm25Indexes
 from parallax.rag.engine import RagEngine
 from parallax.rag.generator import Generation, Generator
@@ -43,6 +44,7 @@ from parallax.rag.retriever import LightRagRetriever, Retrieval
 
 QUEUED, PARSING, PARSED, INGESTING, SEARCHABLE, FAILED = "queued", "parsing", "parsed", "ingesting", "searchable", "failed"
 EMPTY, READY = "empty", "ready"
+SWAP_SETTLE = 30.0  # seconds; each swap restarts vLLM, which takes minutes
 
 
 class NothingSearchable(Exception):
@@ -69,7 +71,7 @@ class PdfStatus:
 
 @dataclass
 class IndexStatus:
-    state: str                                          # empty | ingesting | ready
+    state: str
     pdfs: list[PdfStatus] = field(default_factory=list)
 
     @property
@@ -81,43 +83,62 @@ class IndexStatus:
 
 
 class ParallaxService:
-    def __init__(self, settings: Settings | None = None, ingest: bool = True, engine: RagEngine | None = None,
-                 features: DoclingFeatures | None = None, ingestor: Ingestor | None = None, poll: float = 1.0,
-                 placement: Placement | None = None):
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        ingest: bool = True,
+        engine: RagEngine | None = None,
+        features: DoclingFeatures | None = None,
+        ingestor: Ingestor | None = None,
+        poll: float = 1.0,
+        placement: Placement | None = None,
+        settle: float | None = None,
+    ):
         """`ingest=False`: questions only, no pipeline (`parallax chat`). `placement`: default is read from the GPU, and raises
-        UnsupportedGpu without one or under 12 GB. `engine`, `features`, `ingestor`: for tests."""
+        UnsupportedGpu without one or under 12 GB. `settle`: the Docling worker's wait before its turn (default: SWAP_SETTLE
+        when the servers swap, 0 when both stay on the GPU). `engine`, `features`, `ingestor`: for tests."""
         self.placement = placement or detect_placement()
         settings = settings or Settings.from_env()
-        self.settings = self.placement.settings(settings) if ingest else settings     # a question-only session needs no Docling: vLLM alone
+        self.settings = self.placement.settings(settings) if ingest else settings  # a question-only session needs no Docling: vLLM alone
         self.corpus = Corpus(self.settings.pdf_dir)
         self.ingest = ingest
-        self.engine = engine or RagEngine(self.settings, parse=False, serve_llm=False)    # the handoff starts both servers
-        self.features = features or DoclingFeatures(self.settings, service=self.engine.docling)
+        self.engine = engine or RagEngine(self.settings, parse=False, serve_llm=False)
+        self.handoff = GpuHandoff.of(self.engine, self.placement.resident and ingest)
+        self.features = features or DoclingFeatures(self.settings, service=self.engine.docling, attach=self.handoff.to_docling)
         self.ingestor = ingestor or Ingestor(self.engine)
         self.ledger = self.ingestor.ledger
-        self.handoff = GpuHandoff.of(self.engine, self.placement.resident and ingest)
-        self.pipeline = Pipeline(self.corpus, self.features, self.ingestor, gpu=Gpu(),
-                                 docling_attach=self.handoff.to_docling, docling_detach=self.handoff.to_llm,
-                                 attach=self.handoff.to_llm,
-                                 docling_batch=self.settings.ingest_batch, rag_batch=self.settings.ingest_batch, poll=poll,
-                                 on_ingested=self._promote)
+        if settle is None:
+            settle = 0.0 if self.handoff.resident else SWAP_SETTLE
+        self.pipeline = Pipeline(
+            self.corpus,
+            self.features,
+            self.ingestor,
+            gpu=Gpu(),
+            docling_detach=self.handoff.to_llm,
+            attach=self.handoff.to_llm,
+            docling_batch=self.settings.ingest_batch,
+            rag_batch=self.settings.ingest_batch,
+            poll=poll,
+            docling_settle=settle,
+            on_ingested=self._promote,
+        )
         self.searchable: set[str] = set()
         self._provenance: Provenance | None = None
 
-    # -- lifecycle ----------------------------------------------------------------------------------------------
-
-    async def start(self) -> "ParallaxService":
+    async def start(self) -> ParallaxService:
         await self.engine.start()
         try:
-            await self.handoff.to_llm()
+            todo = [n for n in self.corpus.names() if not self.features.store.has(n)] if self.ingest else []
+            if not todo or self.handoff.resident:  # swapping with PDFs to parse, Docling would stop vLLM at
+                await self.handoff.to_llm()  # once: the end of its turn brings vLLM up instead
             ingested = [n for n in self.ledger.pdfs() if n in self.corpus]
-            if ingested:                                            # a crash between the ledger and BM25 must not leave BM25 stale
+            if ingested:  # a crash between the ledger and BM25 must not leave BM25 stale
                 await asyncio.to_thread(Bm25Indexes.build, self.settings.kg_dir, self.settings.bm25_dir)
             self._provenance = await asyncio.to_thread(Provenance.from_settings, self.settings)
             self.searchable = set(ingested)
             if self.ingest:
                 await self.pipeline.start()
-                self.pipeline.submit([n for n in self.corpus.names() if not self.features.store.has(n)])
+                self.pipeline.submit(todo)
         except BaseException:
             await self.stop()
             raise
@@ -132,25 +153,21 @@ class ParallaxService:
 
     @property
     def alive(self) -> bool:
-        """vLLM answers whenever it has the GPU, and when ingesting, the pipeline's tasks all run. docling-serve is not probed:
+        """vLLM answers unless Docling has the GPU, and when ingesting, the pipeline's tasks all run. docling-serve is not probed:
         a busy parse can be slow to answer, and a dead Docling turn shows up as a dead worker."""
-        llm_up = self.handoff.owner not in (LLM, BOTH) or self.engine.vllm.is_healthy()
+        llm_up = self.handoff.owner == DOCLING or self.engine.vllm.is_healthy()
         return llm_up and (not self.ingest or self.pipeline.alive)
-
-    # -- add a pdf ----------------------------------------------------------------------------------------------
 
     def add_pdf(self, filename: str, data: bytes) -> str:
         """Store a PDF in the corpus and queue it for ingest; returns its stored name. Raises ValueError if it is not a PDF
         and PdfExists if a PDF with that name is already there."""
-        name = pdf_name(Path(filename).name)                         # a bare name ending in .pdf; ValueError otherwise
+        name = pdf_name(Path(filename).name)
         if name in self.corpus:
             raise PdfExists(name)
         name = self.corpus.add_bytes(name, data)
         if self.ingest:
             self.pipeline.submit([name])
         return name
-
-    # -- status -------------------------------------------------------------------------------------------------
 
     def pdf_status(self, name: str) -> PdfStatus:
         size = self.corpus.path(name).stat().st_size
@@ -172,8 +189,6 @@ class ParallaxService:
         self._provenance = await asyncio.to_thread(Provenance.from_settings, self.settings)
         self.searchable.update(n for n in names if n in self.corpus)
 
-    # -- questions ----------------------------------------------------------------------------------------------
-
     @property
     def provenance(self) -> Provenance:
         assert self._provenance is not None, "start the service first"
@@ -182,7 +197,7 @@ class ParallaxService:
     async def retrieve(self, question: str, mode: str = "mix") -> Retrieval:
         """Entities, relations and chunks with their PDF pages, from searchable PDFs only. No generation."""
         self._require_searchable()
-        async with self.handoff.llm():                             # LightRAG asks the LLM for the question's keywords
+        async with self.handoff.llm():  # LightRAG asks the LLM for the question's keywords
             return await self._retrieve(question, mode)
 
     async def answer(self, question: str, mode: str = "mix") -> tuple[Retrieval, Generation]:
@@ -198,12 +213,15 @@ class ParallaxService:
             raise NothingSearchable(self.status().state)
 
     async def _retrieve(self, question: str, mode: str) -> Retrieval:
-        r = await LightRagRetriever(self.engine, self.provenance, mode).retrieve(question)
-        prov, allowed = self.provenance, set(self.searchable)
+        prov, allowed = self.provenance, set(self.searchable)  # one snapshot: _promote may replace both during the await
+        r = await LightRagRetriever(self.engine, prov, mode).retrieve(question)
 
         def reachable(chunk_ids: list[str]) -> bool:
             return any(prov.document_of_chunk(c) in allowed for c in chunk_ids)
+
         return dataclasses.replace(
-            r, chunks=[c for c in r.chunks if c.evidence.document in allowed],
+            r,
+            chunks=[c for c in r.chunks if c.evidence.document in allowed],
             entities=[e for e in r.entities if reachable(prov.chunks_of_entity(e.name))],
-            relations=[x for x in r.relations if reachable(prov.chunks_of_relation(x.src, x.tgt))])
+            relations=[x for x in r.relations if reachable(prov.chunks_of_relation(x.src, x.tgt))],
+        )

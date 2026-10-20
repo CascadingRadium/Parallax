@@ -25,23 +25,50 @@ def features_from_bundle(pdf: str, bundle_dir: Path) -> tuple[list[Feature], str
 
     def add(type_: str, block, **fields) -> None:
         seq = len(out) + 1
-        positions = tuple((int(p.anchor), tuple(float(v) for v in p.range or ()))
-                          for p in block.positions if p.type == "bbox" and str(p.anchor).isdigit())
-        out.append(Feature(id=make_feature_id(pdf, seq), pdf=pdf, seq=seq, type=type_,
-                           pages=tuple(sorted({page for page, _ in positions})), positions=positions,
-                           heading=block.heading, parents=tuple(block.parent_headings), **fields))
+        positions = tuple(
+            (int(p.anchor), tuple(float(v) for v in p.range or ())) for p in block.positions if p.type == "bbox" and str(p.anchor).isdigit()
+        )
+        out.append(
+            Feature(
+                id=make_feature_id(pdf, seq),
+                pdf=pdf,
+                seq=seq,
+                type=type_,
+                pages=tuple(sorted({page for page, _ in positions})),
+                positions=positions,
+                heading=block.heading,
+                parents=tuple(block.parent_headings),
+                **fields,
+            )
+        )
 
     for block in ir.blocks:
         inline = {e.placeholder_key: e.latex for e in block.equations if not e.is_block}
-        text = _PLACEHOLDER.sub(lambda m: inline.get(m.group(2), "") if m.group(1) == "EQI" else "", block.content_template).strip()
+
+        def latex(m, inline=inline):
+            return inline.get(m.group(2), "") if m.group(1) == "EQI" else ""
+
+        text = _PLACEHOLDER.sub(latex, block.content_template).strip()
         if text:
             add("text", block, text=text)
         for t in block.tables:
-            add("table", block, text=t.caption, rows=tuple(tuple(map(str, r)) for r in t.rows) if t.rows is not None else None,
-                html=t.html, self_ref=t.self_ref)
+            add(
+                "table",
+                block,
+                text=t.caption,
+                rows=tuple(tuple(map(str, r)) for r in t.rows) if t.rows is not None else None,
+                html=t.html,
+                self_ref=t.self_ref,
+            )
         for d in block.drawings:
             asset = assets.get(d.asset_ref)
-            add("image", block, text=d.caption, image=_relative(asset.source, bundle_dir) if asset and asset.source else "", self_ref=d.self_ref)
+            add(
+                "image",
+                block,
+                text=d.caption,
+                image=_relative(asset.source, bundle_dir) if asset and asset.source else "",
+                self_ref=d.self_ref,
+            )
         for e in block.equations:
             if e.is_block:
                 add("equation", block, text=e.caption, latex=e.latex, self_ref=e.self_ref)

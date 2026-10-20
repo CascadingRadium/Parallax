@@ -11,16 +11,16 @@ from contextlib import asynccontextmanager
 
 
 class Gpu:
-    _instance: "Gpu | None" = None
+    _instance: Gpu | None = None
 
     def __init__(self):
         self._lock = asyncio.Lock()
-        self.holder: str | None = None          # who holds it now
-        self.waiting: list[str] = []            # who is queued for it, in order
-        self.log: list[tuple[str, str]] = []    # ("acquire" | "release", who), for inspection
+        self.holder: str | None = None
+        self.waiting: list[str] = []
+        self.log: list[tuple[str, str]] = []
 
     @classmethod
-    def instance(cls) -> "Gpu":
+    def instance(cls) -> Gpu:
         if cls._instance is None:
             cls._instance = cls()
         return cls._instance

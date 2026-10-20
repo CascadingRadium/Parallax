@@ -2,10 +2,20 @@
 
 from parallax.pipeline.gpu import Gpu
 from parallax.pipeline.handoff import GpuBusy, GpuHandoff
-from parallax.pipeline.placement import Placement, UnsupportedGpu, detect_placement
 from parallax.pipeline.pipeline import Pipeline, Submission
+from parallax.pipeline.placement import Placement, UnsupportedGpu, detect_placement
 from parallax.pipeline.staging import Staging
 from parallax.pipeline.worker import GpuWorker
 
-__all__ = ["Gpu", "GpuBusy", "GpuHandoff", "GpuWorker", "Pipeline", "Placement", "Staging", "Submission", "UnsupportedGpu",
-           "detect_placement"]
+__all__ = [
+    "Gpu",
+    "GpuBusy",
+    "GpuHandoff",
+    "GpuWorker",
+    "Pipeline",
+    "Placement",
+    "Staging",
+    "Submission",
+    "UnsupportedGpu",
+    "detect_placement",
+]

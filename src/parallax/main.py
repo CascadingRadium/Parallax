@@ -23,7 +23,7 @@ def serve(settings: Settings | None = None) -> int:
     for noisy in ("bm25s", "nano-vectordb", "httpx"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     try:
-        app = create_app(settings)                                 # reads the GPU first: nothing is loaded without a usable one
+        app = create_app(settings)  # reads the GPU first: nothing is loaded without a usable one
     except UnsupportedGpu as e:
         raise SystemExit(f"parallax: {e}") from None
     # one worker: LightRAG's stores, the pipeline and the GPU belong to this process

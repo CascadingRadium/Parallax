@@ -11,7 +11,7 @@ import asyncio
 
 class Staging:
     def __init__(self):
-        self._queue: dict[str, None] = {}          # insertion-ordered set
+        self._queue: dict[str, None] = {}
         self._inflight: set[str] = set()
         self._ready = asyncio.Event()
 

@@ -16,10 +16,9 @@ async def until(cond, timeout=5.0):
     async def poll():
         while not cond():
             await asyncio.sleep(0.005)
+
     await asyncio.wait_for(poll(), timeout)
 
-
-# -- Gpu ---------------------------------------------------------------------------------------------------------
 
 def test_gpu_singleton_and_reset():
     Gpu.reset()
@@ -40,6 +39,7 @@ async def test_gpu_is_exclusive_and_fair():
             order.append(who)
             await asyncio.sleep(0.01)
             inside -= 1
+
     await asyncio.gather(*(job(w) for w in "abcd"))
     assert order == list("abcd") and gpu.holder is None and gpu.waiting == []
 
@@ -62,15 +62,13 @@ async def test_gpu_released_on_error_and_cancel_while_waiting():
         pass
 
 
-# -- Staging -----------------------------------------------------------------------------------------------------
-
 async def test_staging_dedupes_orders_and_tracks_inflight():
     s = Staging()
     assert s.put("a") and s.put("b") and not s.put("a")
     assert len(s) == 2 and "a" in s
     batch = s.take(1)
     assert batch == ["a"] and len(s) == 1 and "a" in s and s.busy == 2
-    assert not s.put("a")                       # in flight: refused
+    assert not s.put("a")  # in flight: refused
     s.done(batch)
     assert "a" not in s and s.put("a")
     assert s.take(10) == ["b", "a"] and s.take(10) == []
@@ -90,16 +88,15 @@ async def test_staging_wait_blocks_until_put():
     blocked.cancel()
 
 
-# -- GpuWorker ---------------------------------------------------------------------------------------------------
-
 async def test_worker_drains_staging_including_late_arrivals_in_one_hold():
     gpu, staging, seen = Gpu(), Staging(), []
 
     async def process(batch):
         seen.append((list(batch), gpu.holder))
         if batch == ["a", "b"]:
-            staging.put("late")                 # the CPU keeps feeding while the worker holds the GPU
+            staging.put("late")  # the CPU keeps feeding while the worker holds the GPU
         await asyncio.sleep(0.01)
+
     worker = GpuWorker("w", gpu, staging, process, batch_size=2)
     for n in "abc":
         staging.put(n)
@@ -108,7 +105,7 @@ async def test_worker_drains_staging_including_late_arrivals_in_one_hold():
     assert [b for b, _ in seen] == [["a", "b"], ["c", "late"]]
     assert all(h == "w" for _, h in seen)
     await until(lambda: not gpu.busy)
-    assert gpu.log.count(("acquire", "w")) == 1          # one hold for the whole drain
+    assert gpu.log.count(("acquire", "w")) == 1  # one hold for the whole drain
     task.cancel()
 
 
@@ -125,8 +122,8 @@ async def test_worker_open_close_per_hold_and_survives_errors():
 
     async def close():
         events.append(("close", gpu.holder))
-    worker = GpuWorker("w", gpu, staging, process, batch_size=1, open=open_, close=close,
-                       on_error=lambda b, e: errors.append((b, str(e))))
+
+    worker = GpuWorker("w", gpu, staging, process, batch_size=1, open=open_, close=close, on_error=lambda b, e: errors.append((b, str(e))))
     staging.put("bad")
     staging.put("good")
     task = asyncio.create_task(worker.run())
@@ -145,15 +142,18 @@ def test_worker_rejects_bad_batch_size():
         GpuWorker("w", Gpu(), Staging(), None, batch_size=0)
 
 
-# -- Pipeline ----------------------------------------------------------------------------------------------------
-
 class FakeStore:
     def __init__(self):
         self.data: dict[str, list[str]] = {}
 
-    def has(self, n): return n in self.data
-    def pdfs(self): return sorted(self.data)
-    def ids(self, n): return list(self.data[n])
+    def has(self, n):
+        return n in self.data
+
+    def pdfs(self):
+        return sorted(self.data)
+
+    def ids(self, n):
+        return list(self.data[n])
 
 
 @dataclass
@@ -165,7 +165,7 @@ class FakeFeatures:
     def __init__(self, store, gpu, bad=()):
         self.store, self.gpu, self.bad, self.calls = store, gpu, set(bad), []
 
-    async def parse(self, corpus, names, on_progress=lambda l: None):
+    async def parse(self, corpus, names, on_progress=lambda _: None):
         assert self.gpu.holder == "docling"
         self.calls.append(list(names))
         await asyncio.sleep(0.01)
@@ -206,6 +206,7 @@ class FakeIngestor:
 @pytest.fixture
 def rig(tmp_path):
     from helpers import pdf_bytes
+
     corpus = Corpus(tmp_path / "pdfs")
     for i in range(5):
         corpus.add_bytes(f"d{i}.pdf", pdf_bytes(f"doc {i}"))
@@ -215,6 +216,7 @@ def rig(tmp_path):
     def make(bad_parse=(), bad_ingest=(), **kw):
         feats, ing = FakeFeatures(store, gpu, bad_parse), FakeIngestor(store, ledger, gpu, bad_ingest)
         return Pipeline(corpus, feats, ing, gpu=gpu, poll=0.02, **kw), feats, ing
+
     return corpus, gpu, store, ledger, make
 
 
@@ -230,7 +232,7 @@ async def test_pipeline_end_to_end_alternates_and_never_overlaps(rig):
     assert sorted(n for b in ing.calls for n in b) == corpus.names()
     held = [who for kind, who in gpu.log if kind == "acquire"]
     released = [who for kind, who in gpu.log if kind == "release"]
-    assert held == released                                   # strictly acquire, release, acquire, release ...
+    assert held == released  # strictly acquire, release, acquire, release ...
     assert [e[0] for e in gpu.log] == ["acquire", "release"] * (len(gpu.log) // 2)
     assert {"docling", "lightrag"} <= set(held)
 
@@ -250,7 +252,7 @@ async def test_pump_ingests_parsed_but_never_ingested_features(rig):
     pipeline, feats, ing = make()
     store.data["d0.pdf"] = ["d0.pdf:000001"]
     ledger.record("d1.pdf", ["d1.pdf:000001"])
-    store.data["d1.pdf"] = ["d1.pdf:000001"]               # already in the ledger: skipped
+    store.data["d1.pdf"] = ["d1.pdf:000001"]  # already in the ledger: skipped
     async with pipeline:
         pipeline.submit(["d0.pdf", "d1.pdf"])
         await asyncio.wait_for(pipeline.drain(), 5)
@@ -264,7 +266,7 @@ async def test_failures_are_recorded_and_not_retried(rig):
     async with pipeline:
         pipeline.submit(["d0.pdf", "d1.pdf", "d2.pdf"])
         await asyncio.wait_for(pipeline.drain(), 5)
-        await asyncio.sleep(0.1)                           # several pump rounds: no retry loop
+        await asyncio.sleep(0.1)  # several pump rounds: no retry loop
     assert pipeline.failed.keys() == {"d0.pdf", "d1.pdf"}
     assert pipeline.failed["d0.pdf"] == "corrupt" and "extraction error" in pipeline.failed["d1.pdf"]
     assert ledger.pdfs() == ["d2.pdf"]
@@ -277,6 +279,7 @@ async def test_ingest_crash_is_a_failure_not_a_dead_pipeline(rig):
 
     async def boom(corpus, names):
         raise RuntimeError("lightrag exploded")
+
     ing.ingest = boom
     async with pipeline:
         pipeline.submit(["d0.pdf"])
@@ -288,8 +291,12 @@ async def test_docling_serve_runs_only_while_docling_holds_the_gpu(rig):
     corpus, gpu, store, ledger, make = rig
     calls = []
 
-    async def start(): calls.append(("start", gpu.holder))
-    async def stop(): calls.append(("stop", gpu.holder))
+    async def start():
+        calls.append(("start", gpu.holder))
+
+    async def stop():
+        calls.append(("stop", gpu.holder))
+
     pipeline, feats, ing = make(docling_attach=start, docling_detach=stop)
     async with pipeline:
         pipeline.submit(["d0.pdf"])
@@ -316,12 +323,21 @@ async def test_models_are_resident_only_during_their_workers_turn(rig):
     corpus, gpu, store, ledger, make = rig
     resident, snapshots = set(), []
 
-    async def docling_up(): resident.add("docling")
-    async def docling_down(): resident.discard("docling")
-    async def attach(): resident.add("qwen")
-    async def detach(): resident.discard("qwen")
-    pipeline, feats, ing = make(docling_attach=docling_up, docling_detach=docling_down, attach=attach, detach=detach,
-                                docling_batch=2, rag_batch=2)
+    async def docling_up():
+        resident.add("docling")
+
+    async def docling_down():
+        resident.discard("docling")
+
+    async def attach():
+        resident.add("qwen")
+
+    async def detach():
+        resident.discard("qwen")
+
+    pipeline, feats, ing = make(
+        docling_attach=docling_up, docling_detach=docling_down, attach=attach, detach=detach, docling_batch=2, rag_batch=2
+    )
     orig_parse, orig_ingest = feats.parse, ing.ingest
 
     async def parse(*a, **k):
@@ -331,6 +347,7 @@ async def test_models_are_resident_only_during_their_workers_turn(rig):
     async def ingest(*a, **k):
         snapshots.append(("ingest", set(resident)))
         return await orig_ingest(*a, **k)
+
     feats.parse, ing.ingest = parse, ingest
     async with pipeline:
         pipeline.submit(corpus.names())
@@ -350,6 +367,7 @@ async def test_worker_closes_even_if_open_fails():
 
     async def close():
         events.append("close")
+
     worker = GpuWorker("w", gpu, staging, None, open=open_, close=close)
     staging.put("a")
     with pytest.raises(RuntimeError):
@@ -361,6 +379,7 @@ async def test_llm_reply_length_is_capped_by_settings(monkeypatch):
     """A caller asking for more tokens than llm_max_new_tokens gets the cap; asking for fewer is honoured."""
     from parallax.config import Settings
     from parallax.models.llm import LlmClient
+
     sent = []
 
     class Completions:
@@ -368,6 +387,7 @@ async def test_llm_reply_length_is_capped_by_settings(monkeypatch):
             sent.append(kw["max_tokens"])
             msg = type("M", (), {"content": "ok"})
             return type("R", (), {"choices": [type("C", (), {"message": msg})]})
+
     llm = LlmClient(Settings(llm_max_new_tokens=1000))
     monkeypatch.setattr(llm._client, "chat", type("Chat", (), {"completions": Completions()}))
     await llm.agenerate("hi", max_new_tokens=5000)
@@ -376,10 +396,9 @@ async def test_llm_reply_length_is_capped_by_settings(monkeypatch):
     assert sent == [1000, 200, 1000]
 
 
-# -- GpuHandoff --------------------------------------------------------------------------------------------------
-
 def handoff_rig():
     from parallax.pipeline import GpuHandoff
+
     resident, log = set(), []
 
     def hook(action, name):
@@ -387,7 +406,9 @@ def handoff_rig():
             await asyncio.sleep(0.01)
             (resident.add if action == "start" else resident.discard)(name)
             log.append(f"{action} {name}")
+
         return run
+
     h = GpuHandoff(hook("start", "vllm"), hook("stop", "vllm"), hook("start", "docling"), hook("stop", "docling"))
     return h, resident, log
 
@@ -405,6 +426,7 @@ async def test_handoff_never_has_both_servers_on_the_gpu():
 
 async def test_questions_are_rejected_during_docling_and_docling_waits_for_questions():
     from parallax.pipeline import GpuBusy
+
     h, resident, log = handoff_rig()
     await h.to_llm()
     entered, release = asyncio.Event(), asyncio.Event()
@@ -414,18 +436,19 @@ async def test_questions_are_rejected_during_docling_and_docling_waits_for_quest
             assert resident == {"vllm"}
             entered.set()
             await release.wait()
+
     q1 = asyncio.create_task(question())
     await entered.wait()
     swap = asyncio.create_task(h.to_docling())
     await asyncio.sleep(0.05)
-    assert resident == {"vllm"} and not swap.done()           # Docling waits for the question in flight
-    with pytest.raises(GpuBusy):                              # and from now on no new question starts
+    assert resident == {"vllm"} and not swap.done()  # Docling waits for the question in flight
+    with pytest.raises(GpuBusy):  # and from now on no new question starts
         async with h.llm():
             pass
     release.set()
     await swap
     assert resident == {"docling"}
-    with pytest.raises(GpuBusy):                              # rejected at once, not queued
+    with pytest.raises(GpuBusy):  # rejected at once, not queued
         async with h.llm():
             pass
     await h.to_llm()
@@ -444,6 +467,7 @@ async def test_a_closed_handoff_does_not_bring_vllm_back():
 
 async def test_a_cancelled_docling_turn_does_not_leave_questions_rejected():
     from parallax.pipeline import GpuBusy
+
     h, resident, log = handoff_rig()
     await h.to_llm()
     entered, release = asyncio.Event(), asyncio.Event()
@@ -452,34 +476,41 @@ async def test_a_cancelled_docling_turn_does_not_leave_questions_rejected():
         async with h.llm():
             entered.set()
             await release.wait()
+
     q = asyncio.create_task(question())
     await entered.wait()
-    swap = asyncio.create_task(h.to_docling())                # waits for the question in flight
+    swap = asyncio.create_task(h.to_docling())  # waits for the question in flight
     await asyncio.sleep(0.02)
     swap.cancel()
     await asyncio.gather(swap, return_exceptions=True)
     with pytest.raises(GpuBusy):
         async with h.llm():
             pass
-    await h.to_llm()                                           # the worker's close hook: owner is still the LLM
+    await h.to_llm()  # the worker's close hook: owner is still the LLM
     release.set()
     await q
-    async with h.llm():                                        # vLLM never went down, and questions work again
+    async with h.llm():  # vLLM never went down, and questions work again
         assert resident == {"vllm"}
 
 
 async def test_a_docling_start_that_failed_is_torn_down_before_vllm_starts():
     from parallax.pipeline import GpuHandoff
+
     resident = set()
 
-    async def start_vllm(): resident.add("vllm")
-    async def stop_vllm(): resident.discard("vllm")
+    async def start_vllm():
+        resident.add("vllm")
+
+    async def stop_vllm():
+        resident.discard("vllm")
 
     async def start_docling():
-        resident.add("docling")                                # the process is up and holding the GPU...
-        raise RuntimeError("did not become healthy")           # ...but the start failed
+        resident.add("docling")  # the process is up and holding the GPU...
+        raise RuntimeError("did not become healthy")  # ...but the start failed
 
-    async def stop_docling(): resident.discard("docling")
+    async def stop_docling():
+        resident.discard("docling")
+
     h = GpuHandoff(start_vllm, stop_vllm, start_docling, stop_docling)
     await h.to_llm()
     with pytest.raises(RuntimeError):
@@ -490,19 +521,88 @@ async def test_a_docling_start_that_failed_is_torn_down_before_vllm_starts():
 
 async def test_resident_handoff_starts_both_once_and_never_rejects_questions():
     from parallax.pipeline import GpuHandoff
+
     resident, log = set(), []
 
     def hook(action, name):
         async def run():
             (resident.add if action == "start" else resident.discard)(name)
             log.append(f"{action} {name}")
+
         return run
+
     h = GpuHandoff(hook("start", "vllm"), hook("stop", "vllm"), hook("start", "docling"), hook("stop", "docling"), resident=True)
     await h.to_llm()
     assert resident == {"vllm", "docling"}
-    await h.to_docling()                                      # a Docling turn: compute only, nothing is swapped
+    await h.to_docling()  # a Docling turn: compute only, nothing is swapped
     async with h.llm():
         assert resident == {"vllm", "docling"}
     await h.to_llm()
     assert log == ["start vllm", "start docling"]
     h.close()
+
+
+async def test_a_question_that_outlasts_the_drain_timeout_loses_vllm_with_gpu_busy():
+    from parallax.pipeline import GpuBusy, GpuHandoff
+
+    resident = set()
+
+    async def up(name):
+        resident.add(name)
+
+    async def down(name):
+        resident.discard(name)
+
+    h = GpuHandoff(lambda: up("vllm"), lambda: down("vllm"), lambda: up("docling"), lambda: down("docling"), drain_timeout=0.02)
+    await h.to_llm()
+
+    async def question():
+        async with h.llm():
+            while "vllm" in resident:
+                await asyncio.sleep(0.005)
+            raise ConnectionError("vLLM went away")
+
+    q = asyncio.create_task(question())
+    await asyncio.sleep(0.01)
+    await asyncio.wait_for(h.to_docling(), 1)  # does not wait for the question for ever
+    assert resident == {"docling"}
+    with pytest.raises(GpuBusy):  # the caller is told to retry, not handed a connection error
+        await q
+
+
+async def test_a_settling_worker_takes_names_that_arrive_together_in_one_turn(rig):
+    corpus, gpu, store, ledger, make = rig
+    pipeline, feats, ing = make(docling_settle=0.1)
+    async with pipeline:
+        pipeline.submit(["d0.pdf"])
+        await asyncio.sleep(0.03)
+        pipeline.submit(["d1.pdf"])
+        await asyncio.wait_for(pipeline.drain(), 5)
+    assert feats.calls == [["d0.pdf", "d1.pdf"]]
+
+
+async def test_docling_takes_the_gpu_only_for_a_pdf_it_must_parse(settings):
+    from helpers import pdf_bytes
+    from parallax.parsing.features import DoclingFeatures
+
+    calls = []
+
+    class Service:
+        def lightrag_env(self):
+            return {}
+
+        def start(self):
+            calls.append("start")
+            raise RuntimeError("stop here")
+
+    async def attach():
+        calls.append("attach")
+
+    corpus = Corpus(settings.pdf_dir)
+    corpus.add_bytes("d0.pdf", pdf_bytes("doc 0"))
+    features = DoclingFeatures(settings, service=Service(), attach=attach)
+    await features.parse(corpus, [])  # nothing to parse: the GPU is not asked for
+    assert calls == []
+    with pytest.raises(RuntimeError, match="stop here"):
+        await features.parse(corpus, ["d0.pdf"])
+    assert calls == ["attach", "start"]  # the GPU first, then docling-serve

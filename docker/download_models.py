@@ -18,7 +18,7 @@ for repo_id, spec in pins.items():
     if only and repo_id not in only:
         continue
     snapshot = Path(snapshot_download(repo_id, revision=spec["revision"]))
-    repo_cache = snapshot.parents[1]                              # .../models--org--name
+    repo_cache = snapshot.parents[1]  # .../models--org--name
     for ref in spec.get("refs", []):
         ref_file = repo_cache / "refs" / ref
         ref_file.parent.mkdir(parents=True, exist_ok=True)

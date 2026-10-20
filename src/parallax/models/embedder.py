@@ -1,6 +1,6 @@
 """Embedder: a local sentence-transformers model, exposed to LightRAG as an `EmbeddingFunc`.
 
-Runs on the device in `Settings.embed_device` (the CPU by default: vLLM and docling-serve each take the whole GPU for their turn).
+Runs on the CPU: the GPU belongs to vLLM and docling-serve.
 BGE models embed search queries with an instruction prefix and documents without one; LightRAG tells the
 function which it is embedding (`context="query"` / `"document"`).
 """
@@ -11,9 +11,8 @@ import asyncio
 import threading
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
-
 from lightrag.utils import EmbeddingFunc
+from sentence_transformers import SentenceTransformer
 
 from parallax.config import Settings
 from parallax.models.pins import revision_of
@@ -25,11 +24,11 @@ class Embedder:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.model: SentenceTransformer | None = None
-        self._lock = threading.Lock()          # LightRAG runs several embedding workers; the tokenizer cannot be shared by threads
+        self._lock = threading.Lock()  # LightRAG runs several embedding workers; the tokenizer cannot be shared by threads
 
-    def load(self) -> "Embedder":
+    def load(self) -> Embedder:
         s = self.settings
-        self.model = SentenceTransformer(s.embed_id, device=s.embed_device, revision=s.embed_revision or revision_of(s.embed_id))
+        self.model = SentenceTransformer(s.embed_id, device="cpu", revision=s.embed_revision or revision_of(s.embed_id))
         return self
 
     @property
@@ -49,14 +48,17 @@ class Embedder:
             return np.zeros((0, self.dim), dtype=np.float32)
         prefix = BGE_QUERY_PREFIX if is_query and "bge" in self.settings.embed_id.lower() else ""
         with self._lock:
-            return self.model.encode([prefix + t for t in texts], normalize_embeddings=True, convert_to_numpy=True,
-                                    show_progress_bar=False).astype(np.float32)
+            return self.model.encode(
+                [prefix + t for t in texts], normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False
+            ).astype(np.float32)
 
     def lightrag_func(self) -> EmbeddingFunc:
         async def embed(texts: list[str], context: str = "document", **kwargs) -> np.ndarray:
             return await asyncio.to_thread(self.encode, list(texts), context == "query")
-        return EmbeddingFunc(embedding_dim=self.dim, func=embed, max_token_size=self.max_tokens,
-                             model_name=self.settings.embed_id, supports_asymmetric=True)
+
+        return EmbeddingFunc(
+            embedding_dim=self.dim, func=embed, max_token_size=self.max_tokens, model_name=self.settings.embed_id, supports_asymmetric=True
+        )
 
     def __repr__(self) -> str:
-        return f"Embedder({self.settings.embed_id}, {self.settings.embed_device}, {'loaded' if self.model else 'not loaded'})"
+        return f"Embedder({self.settings.embed_id}, {'loaded' if self.model else 'not loaded'})"

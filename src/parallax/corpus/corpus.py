@@ -8,8 +8,8 @@ are two documents, and keeping names unique is the user's responsibility.
 from __future__ import annotations
 
 import shutil
+from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Iterable, Iterator
 
 PDF_MAGIC = b"%PDF"
 
@@ -49,7 +49,7 @@ class Corpus:
         (self.root / name).write_bytes(data)
         return name
 
-    def subset(self, names: Iterable[str]) -> "Corpus":
+    def subset(self, names: Iterable[str]) -> Corpus:
         """A view over the same folder restricted to `names` (unknown names are ignored)."""
         return Corpus(self.root, names)
 

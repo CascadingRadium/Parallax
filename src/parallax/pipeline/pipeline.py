@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable
 
 from parallax.corpus import Corpus
-from parallax.parsing.features import DoclingFeatures
 from parallax.parsing.feature_store import FeatureStore
+from parallax.parsing.features import DoclingFeatures
 from parallax.pipeline.gpu import Gpu
 from parallax.pipeline.staging import Staging
 from parallax.pipeline.worker import GpuWorker
@@ -32,21 +32,32 @@ from parallax.rag.ledger import KgLedger
 @dataclass
 class Submission:
     accepted: list[str] = field(default_factory=list)
-    rejected: dict[str, str] = field(default_factory=dict)       # name -> why
+    rejected: dict[str, str] = field(default_factory=dict)
 
 
 class Pipeline:
-    def __init__(self, corpus: Corpus, features: DoclingFeatures, ingestor: Ingestor, gpu: Gpu | None = None,
-                 docling_attach: Callable[[], Awaitable[None]] | None = None,
-                 docling_detach: Callable[[], Awaitable[None]] | None = None,
-                 attach: Callable[[], Awaitable[None]] | None = None, detach: Callable[[], Awaitable[None]] | None = None,
-                 docling_batch: int = 10, rag_batch: int = 10, poll: float = 1.0,
-                 on_event: Callable[[str], None] = lambda line: None,
-                 on_ingested: Callable[[list[str]], Awaitable[None]] | None = None):
+    def __init__(
+        self,
+        corpus: Corpus,
+        features: DoclingFeatures,
+        ingestor: Ingestor,
+        gpu: Gpu | None = None,
+        docling_attach: Callable[[], Awaitable[None]] | None = None,
+        docling_detach: Callable[[], Awaitable[None]] | None = None,
+        attach: Callable[[], Awaitable[None]] | None = None,
+        detach: Callable[[], Awaitable[None]] | None = None,
+        docling_batch: int = 10,
+        rag_batch: int = 10,
+        poll: float = 1.0,
+        docling_settle: float = 0.0,
+        on_event: Callable[[str], None] = lambda line: None,
+        on_ingested: Callable[[list[str]], Awaitable[None]] | None = None,
+    ):
         """The lock covers the GPU's memory, not just its compute: each worker brings its models onto the GPU when it takes
         the lock and takes them off when it lets go.
         `docling_attach` / `docling_detach`: bring docling-serve up / take it down, around the Docling worker's turn.
         `attach` / `detach`: the same for LightRAG's GPU process (the vLLM server), around the LightRAG worker's turn.
+        `docling_settle`: seconds the Docling worker waits after the first name arrives, so uploads close together share a turn.
         `on_ingested`: awaited after each LightRAG batch with the PDFs now fully in the KG (ledger written, BM25 rebuilt),
         before the worker starts its next batch, so nothing writes the KG files while it runs."""
         self.corpus, self.features, self.ingestor = corpus, features, ingestor
@@ -55,19 +66,30 @@ class Pipeline:
         self.gpu = gpu or Gpu.instance()
         self.poll, self.on_event, self.on_ingested = poll, on_event, on_ingested
         self.docling_staging, self.rag_staging = Staging(), Staging()
-        self.failed: dict[str, str] = {}                           # name -> error; not retried in this run
-        self._changed = asyncio.Event()                            # the feature DB changed: the pump should look
-        self.docling = GpuWorker("docling", self.gpu, self.docling_staging, self._parse, docling_batch,
-                                 open=self._timed("docling takes the GPU: starting docling-serve", docling_attach),
-                                 close=self._timed("docling releases the GPU: stopping docling-serve", docling_detach),
-                                 on_error=self._error)
-        self.lightrag = GpuWorker("lightrag", self.gpu, self.rag_staging, self._ingest, rag_batch,
-                                  open=self._timed("lightrag takes the GPU: starting its GPU process", attach),
-                                  close=self._timed("lightrag releases the GPU: stopping its GPU process", detach),
-                                  on_error=self._error)
+        self.failed: dict[str, str] = {}  # name -> error; not retried in this run
+        self._changed = asyncio.Event()
+        self.docling = GpuWorker(
+            "docling",
+            self.gpu,
+            self.docling_staging,
+            self._parse,
+            docling_batch,
+            open=self._timed("docling takes the GPU: starting docling-serve", docling_attach),
+            close=self._timed("docling releases the GPU: stopping docling-serve", docling_detach),
+            on_error=self._error,
+            settle=docling_settle,
+        )
+        self.lightrag = GpuWorker(
+            "lightrag",
+            self.gpu,
+            self.rag_staging,
+            self._ingest,
+            rag_batch,
+            open=self._timed("lightrag takes the GPU: starting its GPU process", attach),
+            close=self._timed("lightrag releases the GPU: stopping its GPU process", detach),
+            on_error=self._error,
+        )
         self._tasks: list[asyncio.Task] = []
-
-    # -- CPU: the endpoint and the pump ------------------------------------------------------------------------
 
     def submit(self, names: list[str]) -> Submission:
         """The Docling end of the pipeline. Names with features already stored, not in the corpus, or already queued are rejected."""
@@ -77,7 +99,7 @@ class Pipeline:
                 out.rejected[name] = "not in the corpus"
             elif self.store.has(name):
                 out.rejected[name] = "features already stored"
-                self._changed.set()                                # parsed earlier but maybe never ingested: let the pump see it
+                self._changed.set()  # parsed earlier but maybe never ingested: let the pump see it
             elif name in self.docling_staging:
                 out.rejected[name] = "already queued"
             else:
@@ -103,17 +125,15 @@ class Pipeline:
             self.scan()
             try:
                 await asyncio.wait_for(self._changed.wait(), self.poll)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
             self._changed.clear()
-
-    # -- GPU: the two jobs -------------------------------------------------------------------------------------
 
     async def _parse(self, batch: list[str]) -> None:
         self.on_event(f"docling: {len(batch)} PDFs")
         report = await self.features.parse(self.corpus, batch, on_progress=self.on_event)
         self.failed.update(report.failed)
-        self._changed.set()                                         # wake the pump
+        self._changed.set()
 
     async def _ingest(self, batch: list[str]) -> None:
         self.on_event(f"lightrag: {len(batch)} PDFs")
@@ -141,13 +161,14 @@ class Pipeline:
             t = time.monotonic()
             await hook()
             self.on_event(f"{label.split(':')[0]}: done in {time.monotonic() - t:.0f}s")
+
         return run
 
-    # -- lifecycle ---------------------------------------------------------------------------------------------
-
-    async def start(self) -> "Pipeline":
-        self._tasks = [asyncio.create_task(c, name=n) for n, c in
-                       (("pump", self._pump()), ("docling", self.docling.run()), ("lightrag", self.lightrag.run()))]
+    async def start(self) -> Pipeline:
+        self._tasks = [
+            asyncio.create_task(c, name=n)
+            for n, c in (("pump", self._pump()), ("docling", self.docling.run()), ("lightrag", self.lightrag.run()))
+        ]
         return self
 
     async def stop(self) -> None:
@@ -156,7 +177,7 @@ class Pipeline:
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
 
-    async def __aenter__(self) -> "Pipeline":
+    async def __aenter__(self) -> Pipeline:
         return await self.start()
 
     async def __aexit__(self, *exc) -> None:

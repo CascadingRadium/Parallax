@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-PINS_FILE = Path(__file__).resolve().parents[1] / "requirements" / "pins.json"      # shipped inside the package
+PINS_FILE = Path(__file__).resolve().parents[1] / "requirements" / "pins.json"
 PINS: dict[str, dict] = json.loads(PINS_FILE.read_text())
 
 

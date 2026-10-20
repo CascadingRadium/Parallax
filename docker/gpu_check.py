@@ -18,17 +18,19 @@ def fail(msg: str) -> None:
 
 
 if not torch.cuda.is_available() or torch.cuda.device_count() == 0:
-    fail("no CUDA GPU visible. Run the container with --gpus all (the host needs an NVIDIA driver for CUDA 13 "
-         "and the NVIDIA Container Toolkit)")
+    fail(
+        "no CUDA GPU visible. Run the container with --gpus all (the host needs an NVIDIA driver for CUDA 13 "
+        "and the NVIDIA Container Toolkit)"
+    )
 if not (torch.version.cuda or "").startswith("13."):
     fail(f"torch is built for CUDA {torch.version.cuda}, expected 13.x")
 try:
-    torch.ones(1, device="cuda").add_(1)                           # a real kernel launch catches driver/runtime mismatches
+    torch.ones(1, device="cuda").add_(1)  # a real kernel launch catches driver/runtime mismatches
     torch.cuda.synchronize()
 except RuntimeError as e:
     fail(f"a CUDA kernel did not run: {e}")
 p = torch.cuda.get_device_properties(0)
-vram_gb = round(p.total_memory / 2**30)                            # marketing size: a "12 GB" card reports 11.99 GiB (parallax.pipeline.placement)
+vram_gb = round(p.total_memory / 2**30)  # marketing size: a "12 GB" card reports 11.99 GiB (parallax.pipeline.placement)
 if vram_gb < MIN_VRAM_GB:
     fail(f"the GPU has {vram_gb} GB VRAM: less than the {MIN_VRAM_GB} GB Parallax needs")
 print(f"gpu_check: ok: {p.name}, {p.total_memory / 2**30:.1f} GiB, compute {p.major}.{p.minor}, CUDA {torch.version.cuda}")

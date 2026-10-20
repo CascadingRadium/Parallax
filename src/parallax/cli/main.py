@@ -33,9 +33,9 @@ def main(argv: list[str] | None = None) -> int:
     status = sub.add_parser("status", help="the corpus and the index state")
     status.add_argument("-v", "--verbose", action="store_true", help="also list every PDF that has been submitted, with its status")
     parse = sub.add_parser("parse", help="run Docling over PDFs ahead of ingest, into the feature DB")
-    parse.add_argument("--only-from", type=Path, help="parse only the PDFs named in this JSON file (a list of names, or {\"pdfs\": [...]})")
+    parse.add_argument("--only-from", type=Path, help='parse only the PDFs named in this JSON file (a list of names, or {"pdfs": [...]})')
     run = sub.add_parser("run", help="the event-driven pipeline: Docling and LightRAG take turns on the GPU, each fed by a CPU stager")
-    run.add_argument("--only-from", type=Path, help="run only the PDFs named in this JSON file (a list of names, or {\"pdfs\": [...]})")
+    run.add_argument("--only-from", type=Path, help='run only the PDFs named in this JSON file (a list of names, or {"pdfs": [...]})')
     run.add_argument("--batch-size", type=int, default=10, help="PDFs per GPU batch, for both workers")
     sub.add_parser("chat", help="ask questions of the built index")
     serve = sub.add_parser("serve", help="start the HTTP API")
@@ -45,15 +45,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     settings = Settings.from_env(**({"data_dir": args.data_dir} if args.data_dir else {}))
-    handlers = {"add": lambda: _add(settings, args.files), "status": lambda: _status(settings, args.verbose),
-                "parse": lambda: asyncio.run(_parse(settings, args)), "run": lambda: asyncio.run(_run(settings, args)), "chat": lambda: asyncio.run(_chat(settings)),
-                "serve": lambda: _serve(settings, args.host, args.port), "doctor": lambda: _doctor(settings)}
+    handlers = {
+        "add": lambda: _add(settings, args.files),
+        "status": lambda: _status(settings, args.verbose),
+        "parse": lambda: asyncio.run(_parse(settings, args)),
+        "run": lambda: asyncio.run(_run(settings, args)),
+        "chat": lambda: asyncio.run(_chat(settings)),
+        "serve": lambda: _serve(settings, args.host, args.port),
+        "doctor": lambda: _doctor(settings),
+    }
     return handlers[args.command]()
 
 
 def _quiet() -> None:
     """Keep the terminal readable: LightRAG logs every query step and resets its own level on import, so set it after."""
     from lightrag.utils import logger as lightrag_logger
+
     lightrag_logger.setLevel(logging.WARNING)
     for noisy in ("bm25s", "nano-vectordb", "httpx"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
@@ -62,16 +69,16 @@ def _quiet() -> None:
 def _placement():
     """How the GPU is shared (swap or resident); exits with the reason when there is no GPU or it has under 12 GB."""
     from parallax.pipeline import UnsupportedGpu, detect_placement
+
     try:
         return detect_placement()
     except UnsupportedGpu as e:
         raise SystemExit(f"parallax: {e}") from None
 
 
-# -- commands -------------------------------------------------------------------------------------------------
-
 def _add(settings: Settings, files: list[Path]) -> int:
     from parallax.corpus import Corpus
+
     corpus, failed = Corpus(settings.pdf_dir), 0
     for f in files:
         name = f.stem + ".pdf"
@@ -89,9 +96,10 @@ def _add(settings: Settings, files: list[Path]) -> int:
 def _offline_statuses(settings: Settings) -> dict[str, str | None]:
     """LightRAG's status for each corpus PDF, read from its status file (no models needed)."""
     from parallax.corpus import Corpus
+
     path = settings.kg_dir / "kv_store_doc_status.json"
     known = {}
-    for attempt in range(3):                                   # LightRAG may be rewriting the file during ingest
+    for _ in range(3):  # LightRAG may be rewriting the file during ingest
         try:
             records = json.loads(path.read_text()).values() if path.exists() else []
             break
@@ -104,27 +112,36 @@ def _offline_statuses(settings: Settings) -> dict[str, str | None]:
     return {name: known.get(name) for name in Corpus(settings.pdf_dir).names()}
 
 
+def _install_hint(module: str, cls: str) -> str:
+    code = f"from parallax.config import Settings; from {module} import {cls}; {cls}(Settings.from_env()).install()"
+    return f'not installed; run: python -c "{code}"'
+
+
 def _status(settings: Settings, verbose: bool = False) -> int:
     """What a server started now would find: searchable PDFs (in the KG ledger), parsed ones waiting for LightRAG, the rest."""
     from collections import Counter
+
     from parallax.corpus import Corpus
     from parallax.parsing.feature_store import FeatureStore
     from parallax.rag.bm25 import Bm25Indexes
     from parallax.rag.ledger import KgLedger
+
     names = Corpus(settings.pdf_dir).names()
     store, ledger = FeatureStore(settings.features_dir), KgLedger(settings.kg_dir)
     searchable = set(ledger.pdfs())
     parsed = {n for n in store.pdfs() if n not in searchable}
-    print(f"data dir: {settings.data_dir}\ncorpus:   {len(names)} PDFs: {sum(n in searchable for n in names)} searchable, "
-          f"{sum(n in parsed for n in names)} parsed (waiting for LightRAG), "
-          f"{sum(n not in searchable and n not in parsed for n in names)} not parsed; "
-          f"bm25: {'built' if Bm25Indexes.from_settings(settings).exists() else 'not built'}")
+    print(
+        f"data dir: {settings.data_dir}\ncorpus:   {len(names)} PDFs: {sum(n in searchable for n in names)} searchable, "
+        f"{sum(n in parsed for n in names)} parsed (waiting for LightRAG), "
+        f"{sum(n not in searchable and n not in parsed for n in names)} not parsed; "
+        f"bm25: {'built' if Bm25Indexes.from_settings(settings).exists() else 'not built'}"
+    )
     statuses = _offline_statuses(settings)
     print("lightrag: " + ", ".join(f"{n} {s or 'not submitted'}" for s, n in Counter(statuses.values()).most_common()))
     if len(names) <= 20 or verbose:
         for name in names:
             state = "searchable" if name in searchable else "parsed" if name in parsed else "not parsed"
-            if len(names) <= 20 or name in searchable or name in parsed:      # with 799 PDFs, list only those touched
+            if len(names) <= 20 or name in searchable or name in parsed:  # with 799 PDFs, list only those touched
                 print(f"  {name:40s} {state:12s} lightrag: {statuses.get(name) or '-'}")
     return 0
 
@@ -137,7 +154,7 @@ def _batch_names(path: Path | None) -> list[str] | None:
         data = json.loads(path.read_text())
         return [str(n) for n in (data["pdfs"] if isinstance(data, dict) else data)]
     except (OSError, ValueError, KeyError, TypeError) as e:
-        raise SystemExit(f"cannot read a PDF list from {path}: {type(e).__name__}: {e}")
+        raise SystemExit(f"cannot read a PDF list from {path}: {type(e).__name__}: {e}") from None
 
 
 async def _parse(settings: Settings, args) -> int:
@@ -145,6 +162,7 @@ async def _parse(settings: Settings, args) -> int:
     features is rejected."""
     from parallax.corpus import Corpus
     from parallax.parsing.features import DoclingFeatures
+
     names = _batch_names(args.only_from)
     features, corpus = DoclingFeatures(settings), Corpus(settings.pdf_dir)
     wanted = names if names is not None else corpus.names()
@@ -152,6 +170,7 @@ async def _parse(settings: Settings, args) -> int:
     print(f"{len(wanted)} PDFs: {len(wanted) - len(todo)} already have features (rejected), {len(todo)} to do")
     if not todo:
         return 0
+    _placement()  # Docling runs on the GPU: exit with the reason without one
     started = time.time()
     report = await features.parse(corpus, wanted, on_progress=lambda line: print(f"[{time.time() - started:6.0f}s] {line}", flush=True))
     print(f"done: {report}")
@@ -166,6 +185,7 @@ async def _run(settings: Settings, args) -> int:
     from parallax.pipeline import GpuHandoff, Pipeline
     from parallax.rag.engine import RagEngine
     from parallax.rag.ingest import Ingestor
+
     placement = _placement()
     settings = placement.settings(settings)
     corpus = Corpus(settings.pdf_dir)
@@ -174,29 +194,34 @@ async def _run(settings: Settings, args) -> int:
     if not wanted:
         print("nothing to do; add PDFs first: parallax add FILE...")
         return 1
-    engine = RagEngine(settings, parse=False, serve_llm=False)    # docling-serve and vLLM belong to the handoff
+    engine = RagEngine(settings, parse=False, serve_llm=False)  # docling-serve and vLLM belong to the handoff
     print("starting models ...")
     await engine.start()
     handoff = GpuHandoff.of(engine, placement.resident)
     started = time.time()
     try:
-        pipeline = Pipeline(corpus, DoclingFeatures(settings, engine.docling), Ingestor(engine),
-                            docling_attach=handoff.to_docling, docling_detach=handoff.to_llm, attach=handoff.to_llm,
-                            docling_batch=args.batch_size, rag_batch=args.batch_size,
-                            on_event=lambda line: print(f"[{time.time() - started:6.0f}s] {line}", flush=True))
+        pipeline = Pipeline(
+            corpus,
+            DoclingFeatures(settings, engine.docling, attach=handoff.to_docling),
+            Ingestor(engine),
+            docling_detach=handoff.to_llm,
+            attach=handoff.to_llm,
+            docling_batch=args.batch_size,
+            rag_batch=args.batch_size,
+            on_event=lambda line: print(f"[{time.time() - started:6.0f}s] {line}", flush=True),
+        )
         async with pipeline:
             try:
                 sub = pipeline.submit(wanted)
                 print(f"{len(sub.accepted)} PDFs queued for Docling, {len(sub.rejected)} already parsed (checked against the KG ledger)")
                 await pipeline.drain()
             finally:
-                handoff.close()                                 # before the workers are cancelled: their close hooks must not restart vLLM
+                handoff.close()  # before the workers are cancelled: their close hooks must not restart vLLM
         for name, err in sorted(pipeline.failed.items()):
             print(f"FAILED {name}: {err[:160]}")
         print(f"done in {time.time() - started:.0f}s; KG ledger: {len(pipeline.ledger.pdfs())} PDFs; failed: {len(pipeline.failed)}")
         return 1 if pipeline.failed else 0
     finally:
-        handoff.close()
         await engine.stop()
 
 
@@ -204,6 +229,7 @@ async def _chat(settings: Settings) -> int:
     _quiet()
     from parallax.api.service import ParallaxService
     from parallax.rag.ledger import KgLedger
+
     if not KgLedger(settings.kg_dir).pdfs():
         print("no PDF is searchable yet; ingest some first: parallax run, or upload them to parallax serve")
         return 1
@@ -230,13 +256,16 @@ async def _chat(settings: Settings) -> int:
 
 def _serve(settings: Settings, host: str | None, port: int | None) -> int:
     import dataclasses
+
     from parallax.main import serve
+
     return serve(dataclasses.replace(settings, **{k: v for k, v in (("api_host", host), ("api_port", port)) if v is not None}))
 
 
 def _doctor(settings: Settings) -> int:
     """Check the setup and print what is missing. Loads no models."""
     from parallax.parsing.docling_service import DoclingService
+
     problems = 0
 
     def report(ok: bool, label: str, detail: str = "", required: bool = True) -> None:
@@ -247,43 +276,77 @@ def _doctor(settings: Settings) -> int:
     print(f"python {sys.version.split()[0]}")
     try:
         import torch
+
         gpu = torch.cuda.is_available()
-        report(gpu, "CUDA GPU", f"{torch.cuda.get_device_name(0)}, {torch.cuda.get_device_properties(0).total_memory / 2**30:.1f} GiB, "
-               f"torch {torch.__version__} (cuda {torch.version.cuda})" if gpu else f"torch {torch.__version__} sees no GPU")
+        report(
+            gpu,
+            "CUDA GPU",
+            f"{torch.cuda.get_device_name(0)}, {torch.cuda.get_device_properties(0).total_memory / 2**30:.1f} GiB, "
+            f"torch {torch.__version__} (cuda {torch.version.cuda})"
+            if gpu
+            else f"torch {torch.__version__} sees no GPU",
+        )
     except ImportError:
         report(False, "torch", "not installed")
     try:
         from parallax.pipeline import UnsupportedGpu, detect_placement
+
         try:
             placement = detect_placement()
-            report(True, "GPU memory", f"{placement.vram_gb} GB: " + ("Docling and the LLM stay on the GPU together" if placement.resident
-                                                                     else "Docling and the LLM take turns on the GPU"))
+            report(
+                True,
+                "GPU memory",
+                f"{placement.vram_gb} GB: "
+                + ("Docling and the LLM stay on the GPU together" if placement.resident else "Docling and the LLM take turns on the GPU"),
+            )
         except UnsupportedGpu as e:
             report(False, "GPU memory", str(e))
-    except ImportError as e:                                    # the pipeline imports torch: without it the check cannot run
+    except ImportError as e:  # the pipeline imports torch: without it the check cannot run
         report(False, "GPU memory", f"cannot check: {e}")
     try:
         from huggingface_hub import scan_cache_dir
-        from parallax.models.pins import PINS
         from huggingface_hub.errors import CacheNotFound
+
+        from parallax.models.pins import PINS
+
         try:
             cached = {r.repo_id: {v.commit_hash for v in r.revisions} for r in scan_cache_dir().repos}
-        except CacheNotFound:                                   # a fresh container: nothing is cached yet
+        except CacheNotFound:  # a fresh container: nothing is cached yet
             cached = {}
         for repo_id, spec in PINS.items():
             have = spec["revision"] in cached.get(repo_id, set())
-            report(have, f"model {repo_id}", f"pinned {spec['revision'][:10]} is in the Hugging Face cache" if have
-                   else f"pinned {spec['revision'][:10]} is not cached; it downloads on first use ({spec['used_for']})", required=False)
+            report(
+                have,
+                f"model {repo_id}",
+                f"pinned {spec['revision'][:10]} is in the Hugging Face cache"
+                if have
+                else f"pinned {spec['revision'][:10]} is not cached; it downloads on first use ({spec['used_for']})",
+                required=False,
+            )
     except Exception as e:
         report(False, "Hugging Face cache", str(e), required=False)
-    report(DoclingService(settings).installed(), "docling-serve environment", str(settings.docling_venv) if DoclingService(settings).installed()
-           else "not installed; run: python -c \"from parallax.config import Settings; from parallax.parsing.docling_service import DoclingService; DoclingService(Settings.from_env()).install()\"")
+    report(
+        DoclingService(settings).installed(),
+        "docling-serve environment",
+        str(settings.docling_venv)
+        if DoclingService(settings).installed()
+        else _install_hint("parallax.parsing.docling_service", "DoclingService"),
+    )
     from parallax.models.llm import LlmClient
     from parallax.models.vllm_service import VllmService
-    report(VllmService(settings).installed(), "vLLM environment", str(settings.vllm_venv) if VllmService(settings).installed()
-           else "not installed; run: python -c \"from parallax.config import Settings; from parallax.models.vllm_service import VllmService; VllmService(Settings.from_env()).install()\"")
+
+    report(
+        VllmService(settings).installed(),
+        "vLLM environment",
+        str(settings.vllm_venv) if VllmService(settings).installed() else _install_hint("parallax.models.vllm_service", "VllmService"),
+    )
     up = asyncio.run(LlmClient(settings).healthy())
-    report(up, f"LLM server ({settings.llm_served_name} at {settings.llm_endpoint})", "answering" if up else "not running (started on demand)", required=False)
+    report(
+        up,
+        f"LLM server ({settings.llm_served_name} at {settings.llm_endpoint})",
+        "answering" if up else "not running (started on demand)",
+        required=False,
+    )
     try:
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         probe = settings.data_dir / ".write_test"
