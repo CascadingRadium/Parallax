@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -44,6 +45,16 @@ from parallax.rag.retriever import LightRagRetriever, Retrieval
 
 QUEUED, PARSING, PARSED, INGESTING, SEARCHABLE, FAILED = "queued", "parsing", "parsed", "ingesting", "searchable", "failed"
 EMPTY, READY = "empty", "ready"
+# LightRAG's per-document status -> the stage the API reports
+INDEXING_STAGES = {
+    None: "content_loading",
+    "pending": "content_loading",
+    "parsing": "content_loading",
+    "analyzing": "content_analysis",
+    "preprocessed": "content_analysis",
+    "processing": "chunk_processing",
+    "processed": "finalizing",
+}
 SWAP_SETTLE = 30.0  # seconds; each swap restarts vLLM, which takes minutes
 
 
@@ -67,6 +78,15 @@ class PdfStatus:
     @property
     def searchable(self) -> bool:
         return self.state == SEARCHABLE
+
+
+@dataclass
+class DocMetrics:
+    name: str
+    stage: str
+    size_bytes: int
+    elapsed_seconds: float
+    chunks_total: int | None = None
 
 
 @dataclass
@@ -123,6 +143,7 @@ class ParallaxService:
             on_ingested=self._promote,
         )
         self.searchable: set[str] = set()
+        self._accepted_at: dict[str, float] = {}  # name -> time.monotonic() when it entered the pipeline
         self._provenance: Provenance | None = None
 
     async def start(self) -> ParallaxService:
@@ -138,6 +159,7 @@ class ParallaxService:
             self.searchable = set(ingested)
             if self.ingest:
                 await self.pipeline.start()
+                self._accepted_at.update({n: time.monotonic() for n in todo})
                 self.pipeline.submit(todo)
         except BaseException:
             await self.stop()
@@ -166,6 +188,7 @@ class ParallaxService:
             raise PdfExists(name)
         name = self.corpus.add_bytes(name, data)
         if self.ingest:
+            self._accepted_at[name] = time.monotonic()
             self.pipeline.submit([name])
         return name
 
@@ -182,6 +205,22 @@ class ParallaxService:
             return IndexStatus(EMPTY)
         busy = any(p.state not in (SEARCHABLE, FAILED) for p in pdfs)
         return IndexStatus("ingesting" if busy else READY, pdfs)
+
+    async def metrics(self) -> list[DocMetrics]:
+        """Each PDF still in the pipeline (not searchable, not failed), with the stage it is in and how long it has been there."""
+        out = []
+        now = time.monotonic()
+        for name in self.corpus.names():
+            stage = None if name in self.searchable else self.pipeline.stage_of(name)
+            if stage is None:
+                continue
+            chunks = None
+            if stage == "indexing":
+                status, chunks = await self.ingestor.progress(name)
+                stage = INDEXING_STAGES.get(status, "content_loading")
+            since = self._accepted_at.setdefault(name, now)  # a PDF left half-done by an earlier run: timed from first sight
+            out.append(DocMetrics(name, stage, self.corpus.path(name).stat().st_size, round(now - since, 1), chunks))
+        return out
 
     async def _promote(self, names: list[str]) -> None:
         """Called by the pipeline after a LightRAG batch (ledger written, BM25 rebuilt) and before its next one: reload the

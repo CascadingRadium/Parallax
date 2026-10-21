@@ -2,7 +2,8 @@
 
     GET  /health        200 while the LLM server answers and the ingest pipeline runs; 503 otherwise (restart the container)
     POST /ingest        upload a PDF; it is queued for ingest at once                                201
-    GET  /ingest        the index state, PDFs per state, and every PDF with its state (queued ... searchable, or failed)
+    GET  /ingest        the index state, documents per state, and every document with its state (queued ... searchable, or failed)
+    GET  /metrics       the documents still being ingested, each with its stage, time in the pipeline and chunk count
     POST /search        answer + the pages it came from, over the searchable PDFs     409 until one is searchable, 503 while parsing
     POST /retrieve      retrieval only: entities, relations, chunks with pages        409 until one is searchable, 503 while parsing
     POST /rag           the answer and the full retrieval it was made from            409 until one is searchable, 503 while parsing
@@ -15,18 +16,21 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 
 from parallax.api.schemas import (
     ChunkOut,
+    DocumentMetricsOut,
+    DocumentOut,
     EntityOut,
     EvidenceOut,
     ImageOut,
     IndexOut,
+    MetricsOut,
     NotReadyOut,
-    PdfOut,
     RagIn,
     RagOut,
     RelationOut,
@@ -65,8 +69,8 @@ def create_app(settings: Settings | None = None, service: ParallaxService | None
         lifespan=lifespan,
     )
 
-    def pdf_out(p: PdfStatus) -> PdfOut:
-        return PdfOut(name=p.name, size_bytes=p.size_bytes, state=p.state, searchable=p.searchable, error=p.error)
+    def pdf_out(p: PdfStatus) -> DocumentOut:
+        return DocumentOut(name=p.name, size_bytes=p.size_bytes, state=p.state, searchable=p.searchable, error=p.error)
 
     def not_ready(e: NothingSearchable) -> HTTPException:
         return HTTPException(409, detail={"state": e.state, "message": str(e)})
@@ -82,8 +86,8 @@ def create_app(settings: Settings | None = None, service: ParallaxService | None
             raise HTTPException(503, "the LLM server or the ingest pipeline is down")
         return {"status": "ok"}
 
-    @app.post("/ingest", response_model=PdfOut, status_code=201)
-    async def add_pdf(file: UploadFile = File(...)) -> PdfOut:
+    @app.post("/ingest", response_model=DocumentOut, status_code=201)
+    async def add_pdf(file: UploadFile = File(...)) -> DocumentOut:
         try:
             name = service.add_pdf(file.filename or "", await file.read())
         except ValueError as e:
@@ -95,7 +99,12 @@ def create_app(settings: Settings | None = None, service: ParallaxService | None
     @app.get("/ingest", response_model=IndexOut)
     async def ingest_status() -> IndexOut:
         s = service.status()
-        return IndexOut(state=s.state, counts=s.counts, pdfs=[pdf_out(p) for p in s.pdfs])
+        return IndexOut(state=s.state, counts=s.counts, documents=[pdf_out(p) for p in s.pdfs])
+
+    @app.get("/metrics", response_model=MetricsOut)
+    async def metrics() -> MetricsOut:
+        """The documents still being ingested, each with the stage it is in, how long it has been in the pipeline and its chunk count."""
+        return MetricsOut(documents=[DocumentMetricsOut(**dataclasses.asdict(m)) for m in await service.metrics()])
 
     @app.post("/search", response_model=SearchOut, responses=QUESTION_ERRORS)
     async def search(body: SearchIn) -> SearchOut:

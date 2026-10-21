@@ -74,6 +74,16 @@ async def test_staging_dedupes_orders_and_tracks_inflight():
     assert s.take(10) == ["b", "a"] and s.take(10) == []
 
 
+async def test_staging_tells_a_waiting_name_from_one_in_flight():
+    s = Staging()
+    s.put("a")
+    assert not s.in_flight("a")
+    batch = s.take(1)
+    assert s.in_flight("a") and not s.in_flight("b")
+    s.done(batch)
+    assert not s.in_flight("a")
+
+
 async def test_staging_wait_blocks_until_put():
     s = Staging()
     waiter = asyncio.create_task(s.wait())
@@ -606,3 +616,32 @@ async def test_docling_takes_the_gpu_only_for_a_pdf_it_must_parse(settings):
     with pytest.raises(RuntimeError, match="stop here"):
         await features.parse(corpus, ["d0.pdf"])
     assert calls == ["attach", "start"]  # the GPU first, then docling-serve
+
+
+async def test_stage_of_follows_a_pdf_through_the_pipeline(rig):
+    corpus, gpu, store, ledger, make = rig
+    pipeline, _, _ = make()
+    name = "d0.pdf"
+    assert pipeline.stage_of(name) is None  # not submitted
+    pipeline.submit([name])
+    assert pipeline.stage_of(name) == "queued"
+    batch = pipeline.docling_staging.take(1)
+    assert pipeline.stage_of(name) == "feature_extraction"
+    store.data[name] = [f"{name}:000001"]  # parsed: features stored, not yet in the KG
+    pipeline.docling_staging.done(batch)
+    assert pipeline.stage_of(name) == "awaiting_indexing"
+    pipeline.rag_staging.put(name)
+    assert pipeline.stage_of(name) == "awaiting_indexing"  # staged for the indexing worker, not taken yet
+    batch = pipeline.rag_staging.take(1)
+    assert pipeline.stage_of(name) == "indexing"
+    ledger.record(name, store.ids(name))
+    pipeline.rag_staging.done(batch)
+    assert pipeline.stage_of(name) is None  # done
+
+
+async def test_stage_of_is_none_for_a_failed_pdf(rig):
+    corpus, gpu, store, ledger, make = rig
+    pipeline, _, _ = make()
+    pipeline.submit(["d0.pdf"])
+    pipeline.failed["d0.pdf"] = "corrupt"
+    assert pipeline.stage_of("d0.pdf") is None

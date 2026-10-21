@@ -11,7 +11,7 @@ import pytest
 
 from helpers import A_TEXT, B_TEXT, FakeEngine, FakeLlm, FakeRag, pdf_bytes
 from parallax.api.app import create_app
-from parallax.api.service import ParallaxService
+from parallax.api.service import INDEXING_STAGES, ParallaxService
 from parallax.config import Settings
 from parallax.pipeline import Placement
 from parallax.rag.ledger import KgLedger
@@ -70,6 +70,7 @@ class FakeIngestor:
 
     def __init__(self, store, ledger):
         self.store, self.ledger, self.gate, self.calls = store, ledger, asyncio.Event(), []
+        self.status, self.chunks = "processing", 3  # what progress() reports for a PDF being indexed
 
     async def ingest(self, corpus, names):
         self.calls.append(list(names))
@@ -77,6 +78,9 @@ class FakeIngestor:
         for n in names:
             self.ledger.record(n, self.store.ids(n))
         return type("R", (), {"results": [FakeResult(n, "processed") for n in names], "bm25": (1, 1)})()
+
+    async def progress(self, name):
+        return self.status, self.chunks
 
 
 @pytest.fixture
@@ -132,7 +136,7 @@ async def test_an_upload_is_searchable_only_once_its_ingest_is_complete(backend)
         r = await upload(client, "acme.pdf")
         assert r.status_code == 201 and r.json()["searchable"] is False
         await until(lambda: ingestor.calls)  # parsed, and LightRAG has started on it
-        assert (await client.get("/ingest")).json()["pdfs"][0]["state"] == "ingesting"
+        assert (await client.get("/ingest")).json()["documents"][0]["state"] == "ingesting"
         r = await client.post("/search", json={"question": "who leads Acme?"})
         assert r.status_code == 409 and r.json()["detail"]["state"] == "ingesting"
         ingestor.gate.set()
@@ -142,6 +146,59 @@ async def test_an_upload_is_searchable_only_once_its_ingest_is_complete(backend)
         r = await client.post("/search", json={"question": "who leads Acme?"})
         assert r.status_code == 200 and r.json()["answer"] == "Dana Whitfield [1]"
         assert [e["document"] for e in r.json()["evidence"]] == ["acme.pdf"]
+    finally:
+        await stop(service, client)
+
+
+async def test_metrics_lists_only_documents_still_being_ingested_with_their_stage(backend):
+    service, client, ingestor = await backend()
+    try:
+        assert (await client.get("/metrics")).json() == {"documents": []}
+        await upload(client, "acme.pdf")
+        await until(lambda: ingestor.calls)  # parsed, and the indexing worker has it
+        r = await client.get("/metrics")
+        [doc] = r.json()["documents"]
+        assert r.status_code == 200
+        assert doc["name"] == "acme.pdf" and doc["stage"] == "chunk_processing" and doc["chunks_total"] == 3
+        assert doc["size_bytes"] > 0 and doc["elapsed_seconds"] >= 0
+        ingestor.gate.set()
+        await until(lambda: service.pdf_status("acme.pdf").searchable)
+        assert (await client.get("/metrics")).json() == {"documents": []}
+        assert (await client.post("/metrics")).status_code == 405
+    finally:
+        await stop(service, client)
+
+
+@pytest.mark.parametrize("status, stage", INDEXING_STAGES.items())
+async def test_metrics_names_the_stage_from_the_indexing_status(backend, status, stage):
+    service, client, ingestor = await backend()
+    try:
+        ingestor.status, ingestor.chunks = status, None
+        await upload(client, "acme.pdf")
+        await until(lambda: ingestor.calls)
+        [doc] = (await client.get("/metrics")).json()["documents"]
+        assert doc["stage"] == stage and doc["chunks_total"] is None
+    finally:
+        await stop(service, client)
+
+
+async def test_metrics_shows_a_document_waiting_for_its_turn_as_queued(backend):
+    service, client, ingestor = await backend(settle=60)  # the feature worker waits 60 s before it takes the GPU
+    try:
+        await upload(client, "acme.pdf")
+        [doc] = (await client.get("/metrics")).json()["documents"]
+        assert doc["stage"] == "queued" and doc["chunks_total"] is None
+        assert not ingestor.calls
+    finally:
+        await stop(service, client)
+
+
+async def test_metrics_leaves_out_a_failed_document(backend):
+    service, client, ingestor = await backend(bad=("bad.pdf",))
+    try:
+        await upload(client, "bad.pdf")
+        await until(lambda: service.pdf_status("bad.pdf").state == "failed")
+        assert (await client.get("/metrics")).json() == {"documents": []}
     finally:
         await stop(service, client)
 

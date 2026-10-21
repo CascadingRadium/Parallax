@@ -111,6 +111,13 @@ class Ingestor:
         """LightRAG's status for each PDF in the corpus ("processed", "failed", "parsing", ...), or None if it has none."""
         return {n: (d or {}).get("status") for n in corpus.names() for d in [await self._status(n)]}
 
+    async def progress(self, name: str) -> tuple[str | None, int | None]:
+        """LightRAG's status for one PDF ("parsing", "analyzing", "processing", ...) and its chunk count, None where unknown."""
+        doc = await self._status(name)
+        if not doc:
+            return None, None
+        return doc["status"], doc.get("chunks_count") or None
+
     def _stage(self, name: str, corpus: Corpus) -> None:
         """Put what LightRAG needs where it looks: the PDF's Docling bundle (so its parse is a cache hit) and the PDF itself."""
         docling_dir = self.engine.settings.docling_dir

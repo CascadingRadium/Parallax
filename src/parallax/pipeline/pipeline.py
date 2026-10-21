@@ -195,6 +195,19 @@ class Pipeline:
             return "parsed"
         return None
 
+    def stage_of(self, name: str) -> str | None:
+        """Where an unfinished PDF is: queued, feature_extraction, awaiting_indexing or indexing (the LightRAG worker has it).
+        None if it is failed, or not in the pipeline."""
+        if name in self.failed:
+            return None
+        if name in self.docling_staging:
+            return "feature_extraction" if self.docling_staging.in_flight(name) else "queued"
+        if name in self.rag_staging:
+            return "indexing" if self.rag_staging.in_flight(name) else "awaiting_indexing"
+        if self.store.has(name) and self.ledger.pending(self.store.ids(name)):
+            return "awaiting_indexing"
+        return None
+
     @property
     def alive(self) -> bool:
         """The pump and both workers are running (they only stop when cancelled or crashed)."""

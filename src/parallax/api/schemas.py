@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 Mode = Literal["mix", "local", "global", "hybrid", "naive"]
 
 
-class PdfOut(BaseModel):
+class DocumentOut(BaseModel):
     name: str
     size_bytes: int
     state: str = Field(description="queued | parsing | parsed | ingesting | searchable | failed")
@@ -20,7 +20,21 @@ class PdfOut(BaseModel):
 class IndexOut(BaseModel):
     state: str = Field(description="empty | ingesting | ready (every PDF searchable or failed)")
     counts: dict[str, int] = Field(description="PDFs per state")
-    pdfs: list[PdfOut]
+    documents: list[DocumentOut]
+
+
+class DocumentMetricsOut(BaseModel):
+    name: str
+    stage: str = Field(
+        description="queued | feature_extraction | awaiting_indexing | content_loading | content_analysis | chunk_processing | finalizing"
+    )
+    size_bytes: int
+    elapsed_seconds: float = Field(description="time since the document entered the ingest pipeline")
+    chunks_total: int | None = Field(None, description="chunks the document was split into; known once chunk processing starts")
+
+
+class MetricsOut(BaseModel):
+    documents: list[DocumentMetricsOut] = Field(description="documents still being ingested; searchable and failed ones are not listed")
 
 
 class SearchIn(BaseModel):

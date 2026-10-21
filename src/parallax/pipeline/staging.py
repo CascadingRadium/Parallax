@@ -43,6 +43,9 @@ class Staging:
     def __len__(self) -> int:
         return len(self._queue)
 
+    def in_flight(self, name: str) -> bool:
+        return name in self._inflight
+
     def __contains__(self, name: str) -> bool:
         return name in self._queue or name in self._inflight
 

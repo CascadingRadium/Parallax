@@ -48,13 +48,26 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PdfOut'
+                $ref: '#/components/schemas/DocumentOut'
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /metrics:
+    get:
+      summary: Metrics
+      description: The documents still being ingested, each with the stage it is in,
+        how long it has been in the pipeline and its chunk count.
+      operationId: metrics_metrics_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MetricsOut'
   /search:
     post:
       summary: Search
@@ -215,6 +228,66 @@ components:
       - kind
       - text
       title: ChunkOut
+    DocumentMetricsOut:
+      properties:
+        name:
+          type: string
+          title: Name
+        stage:
+          type: string
+          title: Stage
+          description: queued | feature_extraction | awaiting_indexing | content_loading
+            | content_analysis | chunk_processing | finalizing
+        size_bytes:
+          type: integer
+          title: Size Bytes
+        elapsed_seconds:
+          type: number
+          title: Elapsed Seconds
+          description: time since the document entered the ingest pipeline
+        chunks_total:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Chunks Total
+          description: chunks the document was split into; known once chunk processing
+            starts
+      type: object
+      required:
+      - name
+      - stage
+      - size_bytes
+      - elapsed_seconds
+      title: DocumentMetricsOut
+    DocumentOut:
+      properties:
+        name:
+          type: string
+          title: Name
+        size_bytes:
+          type: integer
+          title: Size Bytes
+        state:
+          type: string
+          title: State
+          description: queued | parsing | parsed | ingesting | searchable | failed
+        searchable:
+          type: boolean
+          title: Searchable
+          description: 'fully ingested: in the knowledge graph, the chunk store and
+            the search indexes'
+        error:
+          type: string
+          title: Error
+          description: why it failed, when state is failed
+          default: ''
+      type: object
+      required:
+      - name
+      - size_bytes
+      - state
+      - searchable
+      title: DocumentOut
     EntityOut:
       properties:
         name:
@@ -299,17 +372,30 @@ components:
           type: object
           title: Counts
           description: PDFs per state
-        pdfs:
+        documents:
           items:
-            $ref: '#/components/schemas/PdfOut'
+            $ref: '#/components/schemas/DocumentOut'
           type: array
-          title: Pdfs
+          title: Documents
       type: object
       required:
       - state
       - counts
-      - pdfs
+      - documents
       title: IndexOut
+    MetricsOut:
+      properties:
+        documents:
+          items:
+            $ref: '#/components/schemas/DocumentMetricsOut'
+          type: array
+          title: Documents
+          description: documents still being ingested; searchable and failed ones
+            are not listed
+      type: object
+      required:
+      - documents
+      title: MetricsOut
     NotReadyOut:
       properties:
         state:
@@ -323,35 +409,6 @@ components:
       - state
       - message
       title: NotReadyOut
-    PdfOut:
-      properties:
-        name:
-          type: string
-          title: Name
-        size_bytes:
-          type: integer
-          title: Size Bytes
-        state:
-          type: string
-          title: State
-          description: queued | parsing | parsed | ingesting | searchable | failed
-        searchable:
-          type: boolean
-          title: Searchable
-          description: 'fully ingested: in the knowledge graph, the chunk store and
-            the search indexes'
-        error:
-          type: string
-          title: Error
-          description: why it failed, when state is failed
-          default: ''
-      type: object
-      required:
-      - name
-      - size_bytes
-      - state
-      - searchable
-      title: PdfOut
     RagIn:
       properties:
         question:
