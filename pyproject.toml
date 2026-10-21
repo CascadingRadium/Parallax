@@ -19,7 +19,7 @@ where = ["src"]
 include = ["parallax*"]
 
 [tool.setuptools.package-data]
-parallax = ["requirements/*.txt", "requirements/*.json"]
+parallax = ["requirements/*.txt", "requirements/*.json", "prompts/entity_type/*.yml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

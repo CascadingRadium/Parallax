@@ -47,7 +47,7 @@ class Settings:
     llm_host: str = "127.0.0.1"
     llm_port: int = 8100
     llm_served_name: str = "qwen"
-    llm_max_new_tokens: int = 2048  # hard cap on every reply: a caller may ask for fewer tokens, never more
+    llm_max_new_tokens: int = 4096  # hard cap on every reply: a caller may ask for fewer tokens, never more
     llm_max_seqs: int = 8
     llm_max_model_len: int = 32768  # prompt + reply tokens per request (LightRAG's query budget is 30k)
     llm_max_batched_tokens: int = 4096

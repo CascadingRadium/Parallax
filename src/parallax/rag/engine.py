@@ -20,6 +20,8 @@ from parallax.models.embedder import Embedder
 from parallax.models.llm import LlmClient
 from parallax.models.vllm_service import VllmService
 from parallax.parsing.docling_service import DoclingService
+from parallax.rag import prompts
+from parallax.rag.normalize import extraction_func
 
 
 class RagEngine:
@@ -45,6 +47,7 @@ class RagEngine:
             if self.parse:
                 await asyncio.to_thread(self.docling.start)
             os.environ["INPUT_DIR"] = str(s.docling_dir)  # where LightRAG looks for the PDFs it parses
+            os.environ["PROMPT_DIR"] = str(prompts.PROMPT_DIR)  # where it looks for our entity-extraction profile
             if self.serve_llm:
                 await asyncio.to_thread(self.vllm.start)
             await asyncio.to_thread(self.embedder.load)
@@ -61,10 +64,15 @@ class RagEngine:
             working_dir=str(s.kg_dir),
             llm_model_func=llm,  # extract, keyword and query roles
             llm_model_name=s.llm_id,
-            role_llm_configs={"vlm": RoleLLMConfig(func=llm, max_async=s.llm_max_seqs)},
+            role_llm_configs={
+                # the reply is cleaned (row limits, repeated pairs) before LightRAG parses it
+                "extract": RoleLLMConfig(func=extraction_func(llm), max_async=s.llm_max_seqs),
+                "vlm": RoleLLMConfig(func=llm, max_async=s.llm_max_seqs),
+            },
             vlm_process_enable=s.vlm_enabled,
             llm_model_max_async=s.llm_max_seqs,
             default_llm_timeout=s.llm_timeout,
+            addon_params=prompts.addon_params(),
             embedding_func=self.embedder.lightrag_func(),
             tokenizer=self.llm.tokenizer,
             max_parallel_insert=s.max_parallel_docs,

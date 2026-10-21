@@ -1,0 +1,81 @@
+# LightRAG entity-extraction profile for Parallax (see parallax/rag/prompts.py).
+# LightRAG formats `entity_extraction_examples` with {tuple_delimiter}, {completion_delimiter}, {entity_types_guidance} and
+# {language}: keep those placeholders, and double any literal brace. The examples use made-up content on purpose.
+
+entity_types_guidance: |
+  Classify each entity using one of the following types. If no type fits, use `Other`.
+
+  - Person: Human individuals, real or fictional
+  - Organization: Companies, institutions, government bodies, agencies, programs run by an organization, groups
+  - Location: Geographic places (cities, countries, buildings, regions)
+  - Event: Occurrences, incidents, ceremonies, meetings, court cases
+  - Concept: Abstract ideas, theories, principles, rights, policies, legal doctrines
+  - Method: Procedures, techniques, algorithms, workflows, models, approaches
+  - Content: Creative or informational works (books, articles, papers, reports, forms, standards)
+  - Data: Quantitative or structured information (statistics, measurements, key figures, table subjects)
+  - Dataset: Named collections of data or corpora used for training, evaluation or reporting
+  - Metric: Named measures, scores or performance indicators (accuracy, response time, defect rate, funding share)
+  - Regulation: Laws, statutes, constitutional provisions, regulations, court rulings, formal policies
+  - System: Named software systems, IT investments, platforms, products, technologies, tools
+  - Artifact: Physical or digital objects created by humans (devices, files)
+  - Creature: Non-human living beings
+  - NaturalObject: Natural non-living objects (minerals, celestial bodies, chemical compounds)
+
+  Extraction rules (in addition to the instructions above):
+  - Names: use the shortest standard name of the thing (`IPMS`, not `the IPMS investment described in this form`) and write each entity
+    in one single form, reused exactly in every row. Ignore markup, page headers and footers, page numbers, footnote markers and
+    citation numbers.
+  - One row per distinct entity. Never repeat an entity.
+  - Every relationship row must have its source and its target listed as entity rows in this same response. If an endpoint is missing,
+    add its entity row first.
+  - Give each pair of entities at most one relationship row, and merge all facts about that pair into its description. Write about as many
+    relationship rows as entity rows and never more than 1.5 times as many. Skip weak, generic or merely adjacent links. Never list a
+    table cell by cell.
+  - Exact values: keep numbers, units, dates and identifiers exactly as written. Put each value in the description of the entity or
+    relationship it belongs to, together with what it measures (for example the row and column labels it sits under). Never round,
+    convert, combine or invent a value.
+  - Tables (JSON rows or HTML): the header cells name the categories, each named row item is an entity, and a row item links to its
+    category entity. State a numeric cell in the description of the row item or relationship it belongs to.
+  - Noisy or scrambled text (OCR errors, table cells out of order): extract only what is clearly legible and unambiguous. Leave out
+    anything you cannot read with confidence.
+  - Field safety: the relationship keywords are ONE field of comma-separated keywords. Never put the tuple delimiter inside a name,
+    keyword or description, and never put a line break inside a row.
+
+entity_extraction_examples:
+  - |
+    Example 1, prose (illustrative content only, never reuse these names):
+
+    Input text:
+    Dr. Mira Okonkwo directs the Harbor Tide Institute, a marine research station in Port Alder. In 2019 the Institute launched the KelpWatch survey, which measures kelp canopy cover each spring. In the northern bay, canopy cover fell from 62% in 2019 to 48% in 2022.
+
+    Output:
+    entity{tuple_delimiter}Mira Okonkwo{tuple_delimiter}Person{tuple_delimiter}Mira Okonkwo is the director of the Harbor Tide Institute.
+    entity{tuple_delimiter}Harbor Tide Institute{tuple_delimiter}Organization{tuple_delimiter}The Harbor Tide Institute is a marine research station in Port Alder that launched the KelpWatch survey in 2019.
+    entity{tuple_delimiter}Port Alder{tuple_delimiter}Location{tuple_delimiter}Port Alder is the town where the Harbor Tide Institute is based.
+    entity{tuple_delimiter}KelpWatch Survey{tuple_delimiter}Method{tuple_delimiter}The KelpWatch survey, launched in 2019, measures kelp canopy cover every spring.
+    entity{tuple_delimiter}Kelp Canopy Cover{tuple_delimiter}Metric{tuple_delimiter}Kelp canopy cover in the northern bay fell from 62% in 2019 to 48% in 2022.
+    relation{tuple_delimiter}Mira Okonkwo{tuple_delimiter}Harbor Tide Institute{tuple_delimiter}leads, directs{tuple_delimiter}Mira Okonkwo directs the Harbor Tide Institute.
+    relation{tuple_delimiter}Harbor Tide Institute{tuple_delimiter}Port Alder{tuple_delimiter}located in{tuple_delimiter}The Harbor Tide Institute is a research station in Port Alder.
+    relation{tuple_delimiter}Harbor Tide Institute{tuple_delimiter}KelpWatch Survey{tuple_delimiter}launched, runs{tuple_delimiter}The Harbor Tide Institute launched the KelpWatch survey in 2019.
+    relation{tuple_delimiter}KelpWatch Survey{tuple_delimiter}Kelp Canopy Cover{tuple_delimiter}measures, reports{tuple_delimiter}The KelpWatch survey measures kelp canopy cover, which fell from 62% in 2019 to 48% in 2022 in the northern bay.
+    {completion_delimiter}
+  - |
+    Example 2, table given as JSON rows (illustrative content only, never reuse these names):
+
+    Input text:
+    Table 2: Bakery output by shift
+    <table id="tb-1a2b3c-0001" format="json">[["Shift", "Loaves per hour", "Defect rate"], ["Early", "420", "1.8%"], ["Late", "385", "2.6%"]]</table>
+
+    Output:
+    entity{tuple_delimiter}Bakery Output By Shift{tuple_delimiter}Data{tuple_delimiter}Table 2 compares loaves per hour and defect rate for the early and late bakery shifts.
+    entity{tuple_delimiter}Early Shift{tuple_delimiter}Concept{tuple_delimiter}The early shift produces 420 loaves per hour with a defect rate of 1.8%.
+    entity{tuple_delimiter}Late Shift{tuple_delimiter}Concept{tuple_delimiter}The late shift produces 385 loaves per hour with a defect rate of 2.6%.
+    entity{tuple_delimiter}Loaves Per Hour{tuple_delimiter}Metric{tuple_delimiter}Loaves per hour is the output rate reported for each shift in Table 2.
+    entity{tuple_delimiter}Defect Rate{tuple_delimiter}Metric{tuple_delimiter}Defect rate is the share of defective loaves reported for each shift in Table 2.
+    relation{tuple_delimiter}Bakery Output By Shift{tuple_delimiter}Early Shift{tuple_delimiter}compares, covers{tuple_delimiter}Table 2 reports the output and defect rate of the early shift.
+    relation{tuple_delimiter}Bakery Output By Shift{tuple_delimiter}Late Shift{tuple_delimiter}compares, covers{tuple_delimiter}Table 2 reports the output and defect rate of the late shift.
+    relation{tuple_delimiter}Early Shift{tuple_delimiter}Loaves Per Hour{tuple_delimiter}output rate{tuple_delimiter}The early shift produces 420 loaves per hour.
+    relation{tuple_delimiter}Early Shift{tuple_delimiter}Defect Rate{tuple_delimiter}quality, defects{tuple_delimiter}The early shift has a defect rate of 1.8%.
+    relation{tuple_delimiter}Late Shift{tuple_delimiter}Loaves Per Hour{tuple_delimiter}output rate{tuple_delimiter}The late shift produces 385 loaves per hour.
+    relation{tuple_delimiter}Late Shift{tuple_delimiter}Defect Rate{tuple_delimiter}quality, defects{tuple_delimiter}The late shift has a defect rate of 2.6%.
+    {completion_delimiter}
