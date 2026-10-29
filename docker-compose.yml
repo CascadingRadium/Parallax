@@ -5,12 +5,58 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - parallax-data:/data
-      - parallax-models:/models
+      - parallax-root:/opt/parallax
+    environment:
+      LLM_ENDPOINT: http://llm:8001
+      DOCLING_ENDPOINT: http://docling:8002
+      ENCODER_ENDPOINT: http://encoder:8003
+      DOCLING_DO_OCR: "true"
+      DOCLING_OCR_PRESET: rapidocr
+      DOCLING_OCR_LANG: en
+    depends_on:
+      - docling
+      - llm
+      - encoder
+    restart: unless-stopped
+
+  llm:
+    image: vllm/vllm-openai:v0.32.0
+    command:
+      - cyankiwi/Qwen3.5-4B-AWQ-4bit
+      - --port=8001
+      - --served-model-name=qwen
+      - --gpu-memory-utilization=0.60
+      - --max-model-len=32768
+      - --max-num-seqs=32
+      - --limit-mm-per-prompt={"video":0}
+      - --reasoning-parser=qwen3
+    environment:
+      HF_HOME: /opt/parallax/models
+    volumes:
+      - parallax-root:/opt/parallax
+    ipc: host
     gpus: all
     restart: unless-stopped
-    stop_grace_period: 2m
+
+  docling:
+    image: ghcr.io/docling-project/docling-serve-cu130:v1.38.2
+    environment:
+      UVICORN_PORT: "8002"
+      DOCLING_DEVICE: cuda
+    gpus: all
+    restart: unless-stopped
+
+  encoder:
+    image: ghcr.io/michaelfeil/infinity_v3:nvidia-3.0.0
+    command:
+      - --port=8003
+      - --model-id=BAAI/bge-large-en-v1.5
+      - --torch-device=cuda
+      - --huggingface-hub-cache=/opt/parallax/models
+    volumes:
+      - parallax-root:/opt/parallax
+    gpus: all
+    restart: unless-stopped
 
 volumes:
-  parallax-data:
-  parallax-models:
+  parallax-root:

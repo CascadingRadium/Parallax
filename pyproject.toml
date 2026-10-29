@@ -5,11 +5,22 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "parallax"
 version = "0.1.0"
-description = "PDF RAG: Docling features -> LightRAG knowledge graph -> multi-hop retrieval, with Qwen3.5 served by vLLM"
-requires-python = ">=3.11"
+description = "A RAG System for PDFs"
+requires-python = ">=3.12"
+dependencies = [
+    "lightrag-hku==1.5.7",
+    "openai==3.35.1",
+    "httpx==0.28.1",
+    "fastapi==0.162.0",
+    "uvicorn==0.54.0",
+    "bm25s==0.3.14",
+    "PyStemmer==3.1.0",
+    "python-multipart==0.0.32",
+    "numpy==2.5.4",
+]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-asyncio", "pytest-cov", "pyyaml", "ruff"]
+dev = ["pytest", "pytest-asyncio","pyyaml", "ruff"]
 
 [project.scripts]
 parallax = "parallax.cli:main"
@@ -19,14 +30,12 @@ where = ["src"]
 include = ["parallax*"]
 
 [tool.setuptools.package-data]
-parallax = ["requirements/*.txt", "requirements/*.json", "prompts/entity_type/*.yml"]
+parallax = ["prompts/*.yml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
-addopts = "-q"
-filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning", "ignore::UserWarning"]
 
 [tool.ruff]
 line-length = 140
@@ -34,6 +43,3 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
-
-[tool.ruff.lint.flake8-bugbear]
-extend-immutable-calls = ["fastapi.File"]
