@@ -31,6 +31,10 @@ class Settings:
         return self.parallax_dir / "data"
 
     @property
+    def log_dir(self) -> Path:
+        return self.parallax_dir / "logs"
+
+    @property
     def index_dir(self) -> Path:
         return self.parallax_dir / "index"
 
