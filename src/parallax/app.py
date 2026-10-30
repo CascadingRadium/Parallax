@@ -102,6 +102,25 @@ def create_app() -> FastAPI:
         )
         pending.set()
 
+    @app.post("/clear", status_code=204)
+    async def clear() -> None:
+        storages = [
+            rag.llm_response_cache,
+            rag.text_chunks,
+            rag.full_docs,
+            rag.full_entities,
+            rag.full_relations,
+            rag.entity_chunks,
+            rag.relation_chunks,
+            rag.entities_vdb,
+            rag.relationships_vdb,
+            rag.chunks_vdb,
+            rag.chunk_entity_relation_graph,
+            rag.doc_status,
+        ]
+        await asyncio.gather(*(storage.drop() for storage in storages))
+        corpus.clear()
+
     @app.get("/metrics")
     async def metrics() -> dict[str, int]:
         counts = await rag.doc_status.get_status_counts()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from lightrag.constants import PARSED_DIR_NAME
@@ -12,6 +13,13 @@ class Corpus:
 
     def add(self, name: str, data: bytes) -> None:
         (self.root / name).write_bytes(data)
+
+    def clear(self) -> None:
+        for entry in self.root.iterdir():
+            if entry.is_dir():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
 
     def path(self, name: str) -> Path:
         return self.root / name

@@ -36,6 +36,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /clear:
+    post:
+      summary: Clear
+      operationId: clear_clear_post
+      responses:
+        '204':
+          description: Successful Response
   /metrics:
     get:
       summary: Metrics
