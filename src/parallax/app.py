@@ -54,12 +54,6 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        while True:
-            try:
-                await health()
-                break
-            except HTTPException:
-                await asyncio.sleep(5)
         await rag.initialize_storages()
 
         async def ingest_worker() -> None:

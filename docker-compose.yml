@@ -23,10 +23,19 @@ services:
       DOCLING_OCR_PRESET: rapidocr
       DOCLING_OCR_LANG: en
     depends_on:
-      - docling
-      - llm
-      - encoder
+      llm:
+        condition: service_healthy
+      docling:
+        condition: service_healthy
+      encoder:
+        condition: service_healthy
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
 
   llm:
     image: vllm/vllm-openai:v0.32.0
@@ -62,6 +71,12 @@ services:
     depends_on:
       llm:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
 
   encoder:
     image: ghcr.io/michaelfeil/infinity_v3:nvidia-3.0.0
@@ -77,6 +92,12 @@ services:
     depends_on:
       llm:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
 
 volumes:
   parallax-root:
