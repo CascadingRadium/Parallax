@@ -28,7 +28,7 @@ services:
       docling:
         condition: service_healthy
       encoder:
-        condition: service_healthy
+        condition: service_started
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -92,12 +92,6 @@ services:
     depends_on:
       llm:
         condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 10m
 
 volumes:
   parallax-root:
