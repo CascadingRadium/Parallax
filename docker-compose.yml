@@ -39,6 +39,7 @@ services:
       - --limit-mm-per-prompt={"video":0}
     environment:
       HF_HOME: /opt/parallax/models
+      VLLM_CACHE_ROOT: /opt/parallax/vllm-cache
     volumes:
       - parallax-root:/opt/parallax
     ipc: host
