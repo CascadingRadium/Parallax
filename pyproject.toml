@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "parallax"
 version = "0.1.0"
-description = "A RAG System for PDFs"
+description = "Chat with your PDFs: text, tables, charts and images. Every answer cited to the page."
 requires-python = ">=3.12"
 dependencies = [
     "lightrag-hku==1.5.7",
@@ -21,9 +21,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "pytest-asyncio","pyyaml", "ruff"]
-
-[project.scripts]
-parallax = "parallax.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

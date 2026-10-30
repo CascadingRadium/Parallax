@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+from contextlib import asynccontextmanager
+from functools import partial
+from pathlib import Path
+
+import httpx
+from fastapi import FastAPI, HTTPException, UploadFile
+from lightrag import LightRAG, QueryParam
+from lightrag.llm.openai import openai_complete_if_cache, openai_embed
+from lightrag.utils import EmbeddingFunc
+from pydantic import BaseModel
+
+from parallax.corpus import Corpus
+from parallax.generate import SYSTEM, generator_prompt
+from parallax.provenance import build_chunk
+from parallax.rag.normalize import extraction_func
+
+log = logging.getLogger(__name__)
+
+
+class Question(BaseModel):
+    question: str
+
+
+def create_app(root: str = "/opt/parallax") -> FastAPI:
+    endpoints = [os.environ[var] for var in ("LLM_ENDPOINT", "DOCLING_ENDPOINT", "ENCODER_ENDPOINT")]
+    corpus = Corpus(Path(root) / "data")
+    queue: asyncio.Queue[str] = asyncio.Queue()
+    llm_model, encoder_model = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"]
+    llm = partial(
+        openai_complete_if_cache,
+        llm_model,
+        base_url=f"{os.environ['LLM_ENDPOINT']}/v1",
+        api_key="EMPTY",
+        temperature=0,
+        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
+    )
+    rag = LightRAG(
+        working_dir=str(Path(root) / "index"),
+        llm_model_name=llm_model,
+        addon_params={"entity_type_prompt_file": "parallax.yml"},
+        llm_model_func=llm,
+        role_llm_configs={"extract": {"func": extraction_func(llm)}},
+        embedding_func=EmbeddingFunc(
+            embedding_dim=int(os.environ["ENCODER_DIM"]),
+            max_token_size=int(os.environ["ENCODER_MAX_TOKENS"]),
+            model_name=encoder_model,
+            func=partial(openai_embed.func, model=encoder_model, base_url=f"{os.environ['ENCODER_ENDPOINT']}/v1", api_key="EMPTY"),
+        ),
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        while True:
+            try:
+                await health()
+                break
+            except HTTPException:
+                await asyncio.sleep(5)
+        await rag.initialize_storages()
+
+        async def ingest_worker() -> None:
+            try:
+                await rag.apipeline_process_enqueue_documents()
+            except Exception:
+                log.exception("resuming the interrupted ingests failed")
+            while True:
+                name = await queue.get()
+                try:
+                    await rag.apipeline_enqueue_documents(
+                        [""], file_paths=[name], docs_format="pending_parse", parse_engine="docling", process_options="Pite"
+                    )
+                    await rag.apipeline_process_enqueue_documents()
+                except Exception:
+                    log.exception("ingest of %s failed", name)
+
+        ingesting = asyncio.create_task(ingest_worker())
+        yield
+        ingesting.cancel()
+        await rag.finalize_storages()
+
+    app = FastAPI(
+        title="Parallax",
+        description="Chat with your PDFs: text, tables, charts and images. Every answer cited to the page.",
+        lifespan=lifespan,
+    )
+
+    @app.get("/health")
+    async def health() -> None:
+        try:
+            async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+                replies = await asyncio.gather(*(client.get(f"{url}/health") for url in endpoints))
+        except httpx.HTTPError:
+            raise HTTPException(503) from None
+        if any(reply.status_code != 200 for reply in replies):
+            raise HTTPException(503)
+
+    @app.post("/ingest", status_code=201)
+    async def add(file: UploadFile) -> None:
+        if not file.filename:
+            raise HTTPException(400, "file has no name")
+        if file.filename in corpus:
+            raise HTTPException(409)
+        corpus.add(file.filename, await file.read())
+        queue.put_nowait(file.filename)
+
+    @app.get("/metrics")
+    async def metrics() -> dict[str, int]:
+        counts = await rag.doc_status.get_status_counts()
+        searchable, failed = counts.get("processed", 0), counts.get("failed", 0)
+        return {"searchable": searchable, "failed": failed, "ingesting": len(corpus.names()) - searchable - failed}
+
+    async def search(question: str) -> dict:
+        result = await rag.aquery_data(question, QueryParam(mode="mix", enable_rerank=False))
+        if result.get("status") == "failure":
+            raise HTTPException(500, result.get("message"))
+        return result["data"]
+
+    @app.post("/retrieve")
+    async def retrieve(body: Question) -> list[dict]:
+        data = await search(body.question)
+
+        documents: dict[str, list[dict]] = {}
+        for hit in data["chunks"]:
+            name = hit["file_path"]
+            if name not in documents:
+                documents[name] = []
+            documents[name].append(await build_chunk(hit, rag, corpus))
+
+        return [{"name": name, "chunks": chunks} for name, chunks in documents.items()]
+
+    @app.post("/chat")
+    async def chat(body: Question) -> dict:
+        data = await search(body.question)
+
+        prompt, sources = await generator_prompt(body.question, data, rag, corpus)
+        answer = await llm(prompt, system_prompt=SYSTEM)
+        return {"answer": answer, "sources": sources}
+
+    return app

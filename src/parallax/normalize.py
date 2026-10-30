@@ -1,14 +1,3 @@
-"""Cleans up the model's entity-extraction replies before LightRAG parses them.
-
-LightRAG states two limits in its extraction prompt (at most 100 rows and 40 entity rows per reply) and asks for each pair of entities
-once, but never checks either. A small model sometimes ignores both and writes a runaway list. `normalize_extraction` enforces them:
-it keeps the first rows within the limits and drops a pair that is repeated. It changes nothing else: field counts and mis-prefixed rows
-are left to LightRAG, which repairs or drops them. A reply with nothing to fix is returned untouched, byte for byte.
-
-`extraction_func` wraps the LLM function LightRAG uses for its `extract` role. That role also makes other calls (such as summarising
-descriptions), so a reply with no extraction rows passes through as it is.
-"""
-
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
@@ -26,8 +15,6 @@ def _key(name: str) -> str:
 
 
 def _kind(fields: list[str]) -> str | None:
-    """ "entity" (4 fields), "relation" (5 fields, whichever prefix it has: LightRAG reads an `entity` row with 5 fields as a relation),
-    or None for anything else."""
     head = fields[0].strip()
     if head == "entity" and len(fields) == 4:
         return "entity"
@@ -36,15 +23,13 @@ def _kind(fields: list[str]) -> str | None:
     return None
 
 
-def normalize_extraction(
+def _normalize_extraction(
     text: str,
     max_entities: int = DEFAULT_MAX_EXTRACTION_ENTITIES,
     max_rows: int = DEFAULT_MAX_EXTRACTION_RECORDS,
     tuple_delimiter: str = TUPLE_DELIMITER,
     completion_delimiter: str = COMPLETION_DELIMITER,
 ) -> str:
-    """The reply with rows past `max_entities` entity rows or `max_rows` rows dropped, the relations that touch a dropped entity dropped,
-    and each repeated pair of entities kept once. The completion marker is added if rows were dropped and it is missing."""
     kept: list[str] = []
     dropped = False
     entities = rows = 0
@@ -81,10 +66,8 @@ def normalize_extraction(
 
 
 def extraction_func(llm_func: Callable[..., Awaitable[Any]]) -> Callable[..., Awaitable[Any]]:
-    """`llm_func` for LightRAG's `extract` role: the same call, with the reply normalized."""
-
     async def func(*args: Any, **kwargs: Any) -> Any:
         reply = await llm_func(*args, **kwargs)
-        return normalize_extraction(reply) if isinstance(reply, str) else reply  # a stream passes through
+        return _normalize_extraction(reply) if isinstance(reply, str) else reply
 
     return func

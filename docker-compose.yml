@@ -10,6 +10,12 @@ services:
       LLM_ENDPOINT: http://llm:8001
       DOCLING_ENDPOINT: http://docling:8002
       ENCODER_ENDPOINT: http://encoder:8003
+      LLM_MODEL: Qwen3.5-4B-AWQ-4bit 
+      ENCODER_MODEL: Qwen/Qwen3-Embedding-0.6B
+      ENCODER_DIM: "1024"
+      ENCODER_MAX_TOKENS: "32768"
+      MAX_ASYNC: "32"
+      VLM_PROCESS_ENABLE: "true"  
       DOCLING_DO_OCR: "true"
       DOCLING_OCR_PRESET: rapidocr
       DOCLING_OCR_LANG: en
@@ -24,12 +30,10 @@ services:
     command:
       - cyankiwi/Qwen3.5-4B-AWQ-4bit
       - --port=8001
-      - --served-model-name=qwen
       - --gpu-memory-utilization=0.60
       - --max-model-len=32768
       - --max-num-seqs=32
       - --limit-mm-per-prompt={"video":0}
-      - --reasoning-parser=qwen3
     environment:
       HF_HOME: /opt/parallax/models
     volumes:
@@ -50,7 +54,7 @@ services:
     image: ghcr.io/michaelfeil/infinity_v3:nvidia-3.0.0
     command:
       - --port=8003
-      - --model-id=BAAI/bge-large-en-v1.5
+      - --model-id=Qwen/Qwen3-Embedding-0.6B
       - --torch-device=cuda
       - --huggingface-hub-cache=/opt/parallax/models
     volumes:

@@ -1,7 +1,3 @@
-# LightRAG entity-extraction profile for Parallax (see parallax/rag/prompts.py).
-# LightRAG formats `entity_extraction_examples` with {tuple_delimiter}, {completion_delimiter}, {entity_types_guidance} and
-# {language}: keep those placeholders, and double any literal brace. The examples use made-up content on purpose.
-
 entity_types_guidance: |
   Classify each entity using one of the following types. If no type fits, use `Other`.
 
