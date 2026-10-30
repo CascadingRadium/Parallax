@@ -5,7 +5,6 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from functools import partial
-from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, UploadFile
@@ -27,9 +26,8 @@ class Question(BaseModel):
 
 
 def create_app() -> FastAPI:
-    root = os.environ["ROOT_DIR"]
     endpoints = [os.environ[var] for var in ("LLM_ENDPOINT", "DOCLING_ENDPOINT", "ENCODER_ENDPOINT")]
-    corpus = Corpus(Path(root) / "data")
+    corpus = Corpus(os.environ["INPUT_DIR"])
     queue: asyncio.Queue[str] = asyncio.Queue()
     llm_model, encoder_model = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"]
     llm = partial(
@@ -41,7 +39,7 @@ def create_app() -> FastAPI:
         extra_body={"chat_template_kwargs": {"enable_thinking": False}},
     )
     rag = LightRAG(
-        working_dir=str(Path(root) / "index"),
+        working_dir=os.environ["INDEX_DIR"],
         llm_model_name=llm_model,
         addon_params={"entity_type_prompt_file": "parallax.yml"},
         llm_model_func=llm,
@@ -74,7 +72,7 @@ def create_app() -> FastAPI:
                 try:
                     await rag.apipeline_enqueue_documents(
                         [""],
-                        file_paths=[str(corpus.path(name))],
+                        file_paths=[name],
                         docs_format="pending_parse",
                         parse_engine="docling",
                         process_options="Pite",

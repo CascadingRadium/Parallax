@@ -7,8 +7,9 @@ services:
     volumes:
       - parallax-root:/opt/parallax
     environment:
-      ROOT_DIR: /opt/parallax
       PROMPT_DIR: /opt/prompts
+      INPUT_DIR: /opt/parallax/data
+      INDEX_DIR: /opt/parallax/index
       LLM_ENDPOINT: http://llm:8001
       DOCLING_ENDPOINT: http://docling:8002
       ENCODER_ENDPOINT: http://encoder:8003
