@@ -18,9 +18,3 @@ class Corpus:
 
     def sidecar_dir(self, name: str) -> Path:
         return self.root / PARSED_DIR_NAME / f"{name}.parsed"
-
-    def names(self) -> list[str]:
-        return sorted(p.name for p in self.root.iterdir() if p.is_file())
-
-    def __contains__(self, name: str) -> bool:
-        return name in self.names()

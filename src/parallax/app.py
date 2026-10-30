@@ -28,7 +28,7 @@ class Question(BaseModel):
 def create_app() -> FastAPI:
     endpoints = [os.environ[var] for var in ("LLM_ENDPOINT", "DOCLING_ENDPOINT", "ENCODER_ENDPOINT")]
     corpus = Corpus(os.environ["INPUT_DIR"])
-    queue: asyncio.Queue[str] = asyncio.Queue()
+    pending = asyncio.Event()
     llm_model, encoder_model = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"]
     llm = partial(
         openai_complete_if_cache,
@@ -63,23 +63,13 @@ def create_app() -> FastAPI:
         await rag.initialize_storages()
 
         async def ingest_worker() -> None:
-            try:
-                await rag.apipeline_process_enqueue_documents()
-            except Exception:
-                log.exception("resuming the interrupted ingests failed")
             while True:
-                name = await queue.get()
                 try:
-                    await rag.apipeline_enqueue_documents(
-                        [""],
-                        file_paths=[name],
-                        docs_format="pending_parse",
-                        parse_engine="docling",
-                        process_options="Pite",
-                    )
                     await rag.apipeline_process_enqueue_documents()
                 except Exception:
-                    log.exception("ingest of %s failed", name)
+                    log.exception("ingest failed")
+                await pending.wait()
+                pending.clear()
 
         ingesting = asyncio.create_task(ingest_worker())
         yield
@@ -106,16 +96,23 @@ def create_app() -> FastAPI:
     async def add(file: UploadFile) -> None:
         if not file.filename:
             raise HTTPException(400, "file has no name")
-        if file.filename in corpus:
+        if await rag.doc_status.get_doc_by_file_basename(file.filename):
             raise HTTPException(409)
         corpus.add(file.filename, await file.read())
-        queue.put_nowait(file.filename)
+        await rag.apipeline_enqueue_documents(
+            [""],
+            file_paths=[file.filename],
+            docs_format="pending_parse",
+            parse_engine="docling",
+            process_options="Pite",
+        )
+        pending.set()
 
     @app.get("/metrics")
     async def metrics() -> dict[str, int]:
         counts = await rag.doc_status.get_status_counts()
         searchable, failed = counts.get("processed", 0), counts.get("failed", 0)
-        return {"searchable": searchable, "failed": failed, "ingesting": len(corpus.names()) - searchable - failed}
+        return {"searchable": searchable, "failed": failed, "ingesting": sum(counts.values()) - searchable - failed}
 
     async def search(question: str) -> dict:
         result = await rag.aquery_data(question, QueryParam(mode="mix", enable_rerank=False))
