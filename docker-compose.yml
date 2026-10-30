@@ -16,6 +16,7 @@ services:
       LLM_MODEL: cyankiwi/Qwen3.5-4B-AWQ-4bit
       LLM_MAX_TOKENS: "16384"
       MAX_TOTAL_TOKENS: "16384"
+      MAX_GLEANING: "0"
       ENCODER_MODEL: Qwen/Qwen3-Embedding-0.6B
       ENCODER_DIM: "1024"
       ENCODER_MAX_TOKENS: "32768"
