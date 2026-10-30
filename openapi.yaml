@@ -17,6 +17,7 @@ paths:
   /ingest:
     post:
       summary: Add
+      description: Upload exactly one PDF. A request with more than one form part is rejected.
       operationId: add_ingest_post
       requestBody:
         content:
@@ -30,6 +31,12 @@ paths:
           content:
             application/json:
               schema: {}
+        '400':
+          description: More than one form part, or the file has no name
+        '409':
+          description: A PDF with this name is already ingested
+        '415':
+          description: The file is not a PDF
         '422':
           description: Validation Error
           content:
@@ -39,10 +46,13 @@ paths:
   /clear:
     post:
       summary: Clear
+      description: Delete every PDF and the whole index. Refused while any PDF is ingesting.
       operationId: clear_clear_post
       responses:
         '204':
           description: Successful Response
+        '409':
+          description: Ingest in progress (`ingesting` in /metrics is above 0); nothing was cleared
   /metrics:
     get:
       summary: Metrics

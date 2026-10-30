@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from functools import partial
 
 import httpx
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Request, UploadFile
 from lightrag import LightRAG, QueryParam
 from lightrag.llm.openai import openai_complete_if_cache, openai_embed
 from lightrag.utils import EmbeddingFunc
@@ -88,7 +88,9 @@ def create_app() -> FastAPI:
             raise HTTPException(503)
 
     @app.post("/ingest", status_code=201)
-    async def add(file: UploadFile) -> None:
+    async def add(request: Request, file: UploadFile) -> None:
+        if len((await request.form()).multi_items()) != 1:
+            raise HTTPException(400, "send exactly one PDF per call")
         if not file.filename:
             raise HTTPException(400, "file has no name")
         if await rag.doc_status.get_doc_by_file_basename(file.filename):
@@ -105,6 +107,8 @@ def create_app() -> FastAPI:
 
     @app.post("/clear", status_code=204)
     async def clear() -> None:
+        if (await metrics())["ingesting"] > 0:
+            raise HTTPException(409, "ingest in progress")
         storages = [
             rag.llm_response_cache,
             rag.text_chunks,

@@ -25,9 +25,9 @@ the container refuses to start without a usable GPU. The HTTP API is specified i
 
 ```bash
 docker compose up          # API on http://localhost:8000
-curl -F file=@Earnings_Report.pdf localhost:8000/ingest
+curl -F file=@Earnings_Report.pdf localhost:8000/ingest    # one PDF per call
 curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' localhost:8000/search
-curl -X POST localhost:8000/clear    # delete every PDF and the whole index
+curl -X POST localhost:8000/clear    # delete every PDF and the whole index; 409 while anything is ingesting
 ```
 
 ## Dependencies
