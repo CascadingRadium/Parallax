@@ -13,7 +13,9 @@ services:
       LLM_ENDPOINT: http://llm:8001
       DOCLING_ENDPOINT: http://docling:8002
       ENCODER_ENDPOINT: http://encoder:8003
-      LLM_MODEL: cyankiwi/Qwen3.5-4B-AWQ-4bit 
+      LLM_MODEL: cyankiwi/Qwen3.5-4B-AWQ-4bit
+      LLM_MAX_TOKENS: "16384"
+      MAX_TOTAL_TOKENS: "16384"
       ENCODER_MODEL: Qwen/Qwen3-Embedding-0.6B
       ENCODER_DIM: "1024"
       ENCODER_MAX_TOKENS: "32768"

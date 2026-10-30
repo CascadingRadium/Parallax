@@ -29,13 +29,14 @@ def create_app() -> FastAPI:
     endpoints = [os.environ[var] for var in ("LLM_ENDPOINT", "DOCLING_ENDPOINT", "ENCODER_ENDPOINT")]
     corpus = Corpus(os.environ["INPUT_DIR"])
     pending = asyncio.Event()
-    llm_model, encoder_model = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"]
+    llm_model, encoder_model, llm_max_tokens = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"], os.environ["LLM_MAX_TOKENS"]
     llm = partial(
         openai_complete_if_cache,
         llm_model,
         base_url=f"{os.environ['LLM_ENDPOINT']}/v1",
         api_key="EMPTY",
         temperature=0,
+        max_tokens=int(llm_max_tokens),
         extra_body={"chat_template_kwargs": {"enable_thinking": False}},
     )
     rag = LightRAG(
