@@ -16,8 +16,8 @@ from pydantic import BaseModel
 
 from parallax.corpus import Corpus
 from parallax.generate import SYSTEM, generator_prompt
+from parallax.normalize import extraction_func
 from parallax.provenance import build_chunk
-from parallax.rag.normalize import extraction_func
 
 log = logging.getLogger(__name__)
 
