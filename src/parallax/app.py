@@ -26,7 +26,8 @@ class Question(BaseModel):
     question: str
 
 
-def create_app(root: str = "/opt/parallax") -> FastAPI:
+def create_app() -> FastAPI:
+    root = os.environ["ROOT_DIR"]
     endpoints = [os.environ[var] for var in ("LLM_ENDPOINT", "DOCLING_ENDPOINT", "ENCODER_ENDPOINT")]
     corpus = Corpus(Path(root) / "data")
     queue: asyncio.Queue[str] = asyncio.Queue()
@@ -72,7 +73,11 @@ def create_app(root: str = "/opt/parallax") -> FastAPI:
                 name = await queue.get()
                 try:
                     await rag.apipeline_enqueue_documents(
-                        [""], file_paths=[name], docs_format="pending_parse", parse_engine="docling", process_options="Pite"
+                        [""],
+                        file_paths=[str(corpus.path(name))],
+                        docs_format="pending_parse",
+                        parse_engine="docling",
+                        process_options="Pite",
                     )
                     await rag.apipeline_process_enqueue_documents()
                 except Exception:
