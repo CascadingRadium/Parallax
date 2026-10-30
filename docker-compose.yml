@@ -8,6 +8,7 @@ services:
       - parallax-root:/opt/parallax
     environment:
       ROOT_DIR: /opt/parallax
+      PROMPT_DIR: /opt/prompts
       LLM_ENDPOINT: http://llm:8001
       DOCLING_ENDPOINT: http://docling:8002
       ENCODER_ENDPOINT: http://encoder:8003

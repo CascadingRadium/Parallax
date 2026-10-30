@@ -27,7 +27,7 @@ where = ["src"]
 include = ["parallax*"]
 
 [tool.setuptools.package-data]
-parallax = ["prompts/*.yml"]
+parallax = ["prompts/**/*.yml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
