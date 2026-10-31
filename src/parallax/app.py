@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from parallax.corpus import Corpus
 from parallax.generate import SYSTEM, generator_prompt
+from parallax.layout import dump_layout, read_layout_tar
 from parallax.normalize import extraction_func
 from parallax.provenance import build_chunk
 
@@ -88,14 +89,23 @@ def create_app() -> FastAPI:
             raise HTTPException(503)
 
     @app.post("/ingest", status_code=201)
-    async def add(request: Request, file: UploadFile) -> None:
-        if len((await request.form()).multi_items()) != 1:
-            raise HTTPException(400, "send exactly one PDF per call")
+    async def add(request: Request, file: UploadFile, layout: UploadFile | None = None) -> None:
+        if len((await request.form()).multi_items()) != (1 if layout is None else 2):
+            raise HTTPException(400, "send one PDF and at most one layout tar per call")
         if not file.filename:
             raise HTTPException(400, "file has no name")
+        pdf = await file.read()
+        if not file.filename.lower().endswith(".pdf") or not pdf.startswith(b"%PDF-"):
+            raise HTTPException(415, "file is not a PDF")
         if await rag.doc_status.get_doc_by_file_basename(file.filename):
             raise HTTPException(409)
-        corpus.add(file.filename, await file.read())
+        if layout is not None:
+            try:
+                rows, images = read_layout_tar(layout.file)
+            except ValueError as error:
+                raise HTTPException(400, f"invalid layout tar: {error}") from None
+            corpus.add_layout(file.filename, dump_layout(rows), images)
+        corpus.add(file.filename, pdf)
         await rag.apipeline_enqueue_documents(
             [""],
             file_paths=[file.filename],
