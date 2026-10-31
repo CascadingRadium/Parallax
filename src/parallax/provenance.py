@@ -9,6 +9,7 @@ from lightrag.sidecar.ir import IRPosition
 from lightrag.utils import validate_file_path_security
 
 from parallax.corpus import Corpus
+from parallax.layout import EquationRegion, ImageRegion, TableRegion, parse_layout
 
 
 async def build_chunk(hit: dict, rag: LightRAG, corpus: Corpus) -> dict:
@@ -17,13 +18,16 @@ async def build_chunk(hit: dict, rag: LightRAG, corpus: Corpus) -> dict:
     name = hit["file_path"]
 
     chunk = {"chunk_id": chunk_id, "text": content, "tables": [], "images": [], "equations": [], "coordinates": []}
+    record = await rag.text_chunks.get_by_id(chunk_id)
+    if corpus.layout_dir(name).exists():
+        return add_layout_row(chunk, record, corpus.layout_dir(name))
+
     doc = read_sidecar(corpus.sidecar_dir(name))
     owner = doc["owner"]
     positions = doc["positions"]
     tables = doc["tables"]
     equations = doc["equations"]
     drawings = doc["drawings"]
-    record = await rag.text_chunks.get_by_id(chunk_id)
 
     for ref in record["sidecar"]["refs"]:
         kind, ref_id = ref["type"], ref["id"]
@@ -60,6 +64,29 @@ async def build_chunk(hit: dict, rag: LightRAG, corpus: Corpus) -> dict:
                     "caption": caption,
                 }
             )
+    return chunk
+
+
+def add_layout_row(chunk: dict, record: dict, folder: Path) -> dict:
+    with (folder / "layout.jsonl").open("rb") as file:
+        row = parse_layout(file)[record["chunk_order_index"]]
+
+    kind = {"text": "block", "image": "drawing"}.get(row.type, row.type)
+    chunk["coordinates"].append({"page": row.page_idx + 1, "type": kind, "bbox": row.bbox, "origin": "LEFTTOP"})
+
+    if isinstance(row, TableRegion):
+        content = row.ocr_text or ""
+        caption = row.table_caption or ""
+        footnote = [row.table_footnote] if row.table_footnote else []
+        chunk["tables"].append({"content": content, "caption": caption, "footnotes": footnote})
+    elif isinstance(row, EquationRegion):
+        latex = row.text
+        caption = row.caption or ""
+        chunk["equations"].append({"latex": latex, "caption": caption})
+    elif isinstance(row, ImageRegion) and (folder / row.img_path).is_file():
+        image = (folder / row.img_path).read_bytes()
+        caption = row.img_caption or ""
+        chunk["images"].append({"image": base64.b64encode(image).decode(), "caption": caption})
     return chunk
 
 

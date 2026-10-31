@@ -10,12 +10,13 @@ import httpx
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from lightrag import LightRAG, QueryParam
 from lightrag.llm.openai import openai_complete_if_cache, openai_embed
+from lightrag.parser.routing import resolve_chunk_options
 from lightrag.utils import EmbeddingFunc
 from pydantic import BaseModel
 
 from parallax.corpus import Corpus
 from parallax.generate import SYSTEM, generator_prompt
-from parallax.layout import dump_layout, read_layout_tar
+from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
 from parallax.normalize import extraction_func
 from parallax.provenance import build_chunk
 
@@ -31,6 +32,7 @@ def create_app() -> FastAPI:
     corpus = Corpus(os.environ["INPUT_DIR"])
     pending = asyncio.Event()
     llm_model, encoder_model, llm_max_tokens = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"], os.environ["LLM_MAX_TOKENS"]
+    encoder_max_tokens = int(os.environ["ENCODER_MAX_TOKENS"])
     llm = partial(
         openai_complete_if_cache,
         llm_model,
@@ -48,7 +50,7 @@ def create_app() -> FastAPI:
         role_llm_configs={"extract": {"func": extraction_func(llm)}},
         embedding_func=EmbeddingFunc(
             embedding_dim=int(os.environ["ENCODER_DIM"]),
-            max_token_size=int(os.environ["ENCODER_MAX_TOKENS"]),
+            max_token_size=encoder_max_tokens,
             model_name=encoder_model,
             func=partial(openai_embed.func, model=encoder_model, base_url=f"{os.environ['ENCODER_ENDPOINT']}/v1", api_key="EMPTY"),
         ),
@@ -99,20 +101,26 @@ def create_app() -> FastAPI:
             raise HTTPException(415, "file is not a PDF")
         if await rag.doc_status.get_doc_by_file_basename(file.filename):
             raise HTTPException(409)
-        if layout is not None:
+        if layout is None:
+            corpus.add(file.filename, pdf)
+            await rag.apipeline_enqueue_documents(
+                [""],
+                file_paths=[file.filename],
+                docs_format="pending_parse",
+                parse_engine="docling",
+                process_options="Pite",
+            )
+        else:
             try:
                 rows, images = read_layout_tar(layout.file)
             except ValueError as error:
                 raise HTTPException(400, f"invalid layout tar: {error}") from None
             corpus.add_layout(file.filename, dump_layout(rows), images)
-        corpus.add(file.filename, pdf)
-        await rag.apipeline_enqueue_documents(
-            [""],
-            file_paths=[file.filename],
-            docs_format="pending_parse",
-            parse_engine="docling",
-            process_options="Pite",
-        )
+            corpus.add(file.filename, pdf)
+            options = resolve_chunk_options(rag.addon_params, split_by_character=CHUNK_SEPARATOR, split_by_character_only=True)
+            options["fixed_token"]["chunk_token_size"] = encoder_max_tokens
+            text = CHUNK_SEPARATOR.join(chunk_text(row) for row in rows)
+            await rag.apipeline_enqueue_documents(text, file_paths=[file.filename], chunk_options=options)
         pending.set()
 
     @app.post("/clear", status_code=204)

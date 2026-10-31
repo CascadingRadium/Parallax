@@ -17,7 +17,7 @@ paths:
   /ingest:
     post:
       summary: Add
-      description: Upload exactly one PDF and optionally a tar holding its layout JSONL file at the root and its images under layout_images/. Any other form part is rejected.
+      description: Upload exactly one PDF and optionally a tar holding its layout JSONL file at the root and its images under layout_images/. With a tar, Docling parsing and VLM analysis are skipped and each layout row with text becomes one chunk. Any other form part is rejected.
       operationId: add_ingest_post
       requestBody:
         content:
