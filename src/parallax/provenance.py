@@ -71,6 +71,7 @@ def add_layout_row(chunk: dict, record: dict, folder: Path) -> dict:
     with (folder / "layout.jsonl").open("rb") as file:
         row = parse_layout(file)[record["chunk_order_index"]]
 
+    chunk["layout"] = row.layout
     kind = {"text": "block", "image": "drawing"}.get(row.type, row.type)
     chunk["coordinates"].append({"page": row.page_idx + 1, "type": kind, "bbox": row.bbox, "origin": "LEFTTOP"})
 
