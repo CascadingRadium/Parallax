@@ -7,13 +7,16 @@ paths:
   /health:
     get:
       summary: Health
+      description: Check that the LLM, Docling and the encoder all answer.
       operationId: health_health_get
       responses:
         '200':
-          description: Successful Response
+          description: Every backing service is healthy
           content:
             application/json:
               schema: {}
+        '503':
+          description: A backing service is down or unhealthy
   /ingest:
     post:
       summary: Add
@@ -110,7 +113,8 @@ paths:
           description: Successful Response
           content:
             application/json:
-              schema: {}
+              schema:
+                $ref: '#/components/schemas/Retrieval'
         '422':
           description: Validation Error
           content:
@@ -135,7 +139,8 @@ paths:
           description: Successful Response
           content:
             application/json:
-              schema: {}
+              schema:
+                $ref: '#/components/schemas/Answer'
         '422':
           description: Validation Error
           content:
@@ -147,6 +152,7 @@ paths:
   /metrics:
     get:
       summary: Metrics
+      description: Count PDFs by state. `searchable` have finished, `failed` have failed and `ingesting` are queued or running.
       operationId: metrics_metrics_get
       responses:
         '200':
@@ -209,6 +215,100 @@ components:
       required:
       - question
       title: Question
+    Chunk:
+      properties:
+        chunk_id:
+          type: string
+        text:
+          type: string
+        layout:
+          type: integer
+          description: Layout row of the chunk. Present only for PDFs ingested with a layout tar.
+        tables:
+          type: array
+          items:
+            type: object
+        images:
+          type: array
+          items:
+            type: object
+        equations:
+          type: array
+          items:
+            type: object
+        coordinates:
+          type: array
+          items:
+            type: object
+      type: object
+      required:
+      - chunk_id
+      - text
+      - tables
+      - images
+      - equations
+      - coordinates
+    Document:
+      properties:
+        name:
+          type: string
+        chunks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chunk'
+      type: object
+      required:
+      - name
+      - chunks
+    Retrieval:
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Document'
+        entities:
+          type: array
+          items:
+            type: object
+        relationships:
+          type: array
+          items:
+            type: object
+      type: object
+      required:
+      - documents
+      - entities
+      - relationships
+    Source:
+      properties:
+        name:
+          type: string
+        chunk_id:
+          type: string
+        pages:
+          type: array
+          items:
+            type: integer
+        text:
+          type: string
+      type: object
+      required:
+      - name
+      - chunk_id
+      - pages
+      - text
+    Answer:
+      properties:
+        answer:
+          type: string
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+      type: object
+      required:
+      - answer
+      - sources
     HTTPValidationError:
       properties:
         detail:
