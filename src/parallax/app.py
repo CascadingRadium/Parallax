@@ -8,17 +8,17 @@ from functools import partial
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, UploadFile
-from lightrag import LightRAG, QueryParam
+from lightrag import LightRAG
 from lightrag.llm.openai import openai_complete_if_cache, openai_embed
 from lightrag.parser.routing import resolve_chunk_options
 from lightrag.utils import EmbeddingFunc
 from pydantic import BaseModel
 
 from parallax.corpus import Corpus
-from parallax.generate import SYSTEM, generator_prompt
+from parallax.generate import generate
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
 from parallax.normalize import extraction_func
-from parallax.provenance import build_chunk
+from parallax.retrieve import retrieve
 
 log = logging.getLogger(__name__)
 
@@ -150,31 +150,14 @@ def create_app() -> FastAPI:
         searchable, failed = counts.get("processed", 0), counts.get("failed", 0)
         return {"searchable": searchable, "failed": failed, "ingesting": sum(counts.values()) - searchable - failed}
 
-    async def search(question: str) -> dict:
-        result = await rag.aquery_data(question, QueryParam(mode="mix", enable_rerank=False))
-        if result.get("status") == "failure":
-            raise HTTPException(500, result.get("message"))
-        return result["data"]
-
     @app.post("/retrieve")
-    async def retrieve(body: Question) -> list[dict]:
-        data = await search(body.question)
-
-        documents: dict[str, list[dict]] = {}
-        for hit in data["chunks"]:
-            name = hit["file_path"]
-            if name not in documents:
-                documents[name] = []
-            documents[name].append(await build_chunk(hit, rag, corpus))
-
-        return [{"name": name, "chunks": chunks} for name, chunks in documents.items()]
+    async def search(body: Question) -> list[dict]:
+        retrieval = await retrieve(body.question, rag, corpus)
+        return retrieval["documents"]
 
     @app.post("/chat")
     async def chat(body: Question) -> dict:
-        data = await search(body.question)
-
-        prompt, sources = await generator_prompt(body.question, data, rag, corpus)
-        answer = await llm(prompt, system_prompt=SYSTEM)
-        return {"answer": answer, "sources": sources}
+        retrieval = await retrieve(body.question, rag, corpus)
+        return await generate(body.question, retrieval, llm)
 
     return app

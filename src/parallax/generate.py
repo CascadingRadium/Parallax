@@ -1,16 +1,15 @@
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Awaitable, Callable
 
-from lightrag import LightRAG
 from lightrag.constants import GRAPH_FIELD_SEP
-
-from parallax.corpus import Corpus
-from parallax.provenance import build_chunk
 
 SYSTEM = (
     "You answer questions about a collection of PDF documents using only the context provided. "
     "The context has graph facts (entities and relations) and numbered source passages. "
+    "A passage may list tables and equations as JSON, and images labelled Image k, which are attached in that order. "
     "If the context does not contain the answer, say that it does not. "
     "Cite the passages you use as [n], where n is the passage number."
 )
@@ -23,30 +22,46 @@ def clean(text: str) -> str:
     return text.replace(GRAPH_FIELD_SEP, "; ")
 
 
-async def generator_prompt(question: str, data: dict, rag: LightRAG, corpus: Corpus) -> tuple[str, list[dict]]:
+def generator_prompt(question: str, retrieval: dict) -> tuple[str, list[str], list[dict]]:
     parts = []
 
     entities = []
-    for entity in data["entities"]:
+    for entity in retrieval["entities"]:
         entities.append(clean(f"- {entity['entity_name']}: {entity.get('description', '')}"))
     if entities:
         parts.append("Entities:\n" + "\n".join(entities))
 
     relations = []
-    for relation in data["relationships"]:
+    for relation in retrieval["relationships"]:
         relations.append(clean(f"- {relation['src_id']} -- {relation['tgt_id']}: {relation.get('description', '')}"))
     if relations:
         parts.append("Relations:\n" + "\n".join(relations))
 
     sources = []
     passages = []
-    for number, hit in enumerate(data["chunks"], 1):
-        chunk = await build_chunk(hit, rag, corpus)
-        pages = sorted({box["page"] for box in chunk["coordinates"]})
-        sources.append({"name": hit["file_path"], "chunk_id": hit["chunk_id"], "pages": pages, "text": hit["content"]})
-        passages.append(f"[{number}] {hit['file_path']}, page {', '.join(str(page) for page in pages)}\n{clean(hit['content'])}")
+    images = []
+    for document in retrieval["documents"]:
+        name = document["name"]
+        for chunk in document["chunks"]:
+            pages = sorted({box["page"] for box in chunk["coordinates"]})
+            sources.append({"name": name, "chunk_id": chunk["chunk_id"], "pages": pages, "text": chunk["text"]})
+            passage = [f"[{len(sources)}] {name}, page {', '.join(str(page) for page in pages)}", clean(chunk["text"])]
+            for table in chunk["tables"]:
+                passage.append(f"Table: {json.dumps(table, ensure_ascii=False)}")
+            for equation in chunk["equations"]:
+                passage.append(f"Equation: {json.dumps(equation, ensure_ascii=False)}")
+            for image in chunk["images"]:
+                images.append(image["image"])
+                passage.append(f"Image {len(images)}: {image['caption']}")
+            passages.append("\n".join(passage))
     if passages:
         parts.append("Source passages:\n" + "\n\n".join(passages))
 
     parts.append(f"Question: {question}\nAnswer:")
-    return "\n\n".join(parts), sources
+    return "\n\n".join(parts), images, sources
+
+
+async def generate(question: str, retrieval: dict, llm: Callable[..., Awaitable[str]]) -> dict:
+    prompt, images, sources = generator_prompt(question, retrieval)
+    answer = await llm(prompt, system_prompt=SYSTEM, image_inputs=images)
+    return {"answer": answer, "sources": sources}
