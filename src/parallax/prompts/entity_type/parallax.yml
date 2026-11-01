@@ -18,9 +18,12 @@ entity_types_guidance: |
   - NaturalObject: Natural non-living objects (minerals, celestial bodies, chemical compounds)
 
   Extraction rules (in addition to the instructions above):
-  - Names: use the shortest standard name of the thing (`IPMS`, not `the IPMS investment described in this form`) and write each entity
+  - Names: use the shortest standard name of the thing (`ipms`, not `the ipms investment described in this form`) and write each entity
     in one single form, reused exactly in every row. Ignore markup, page headers and footers, page numbers, footnote markers and
     citation numbers.
+  - Normalized names: this overrides any title case instruction above. Write every entity name, and every relationship source and
+    target, in lowercase and in the singular (`republican`, not `Republicans`; `lean democrat`, not `Lean Democrats`). Only remove a
+    plural ending: never reduce a word to its stem, and keep words that are not plurals (`news`, `analysis`, `united states`) as they are.
   - One row per distinct entity. Never repeat an entity.
   - Every relationship row must have its source and its target listed as entity rows in this same response. If an endpoint is missing,
     add its entity row first.
@@ -45,15 +48,15 @@ entity_extraction_examples:
     Dr. Mira Okonkwo directs the Harbor Tide Institute, a marine research station in Port Alder. In 2019 the Institute launched the KelpWatch survey, which measures kelp canopy cover each spring. In the northern bay, canopy cover fell from 62% in 2019 to 48% in 2022.
 
     Output:
-    entity{tuple_delimiter}Mira Okonkwo{tuple_delimiter}Person{tuple_delimiter}Mira Okonkwo is the director of the Harbor Tide Institute.
-    entity{tuple_delimiter}Harbor Tide Institute{tuple_delimiter}Organization{tuple_delimiter}The Harbor Tide Institute is a marine research station in Port Alder that launched the KelpWatch survey in 2019.
-    entity{tuple_delimiter}Port Alder{tuple_delimiter}Location{tuple_delimiter}Port Alder is the town where the Harbor Tide Institute is based.
-    entity{tuple_delimiter}KelpWatch Survey{tuple_delimiter}Method{tuple_delimiter}The KelpWatch survey, launched in 2019, measures kelp canopy cover every spring.
-    entity{tuple_delimiter}Kelp Canopy Cover{tuple_delimiter}Metric{tuple_delimiter}Kelp canopy cover in the northern bay fell from 62% in 2019 to 48% in 2022.
-    relation{tuple_delimiter}Mira Okonkwo{tuple_delimiter}Harbor Tide Institute{tuple_delimiter}leads, directs{tuple_delimiter}Mira Okonkwo directs the Harbor Tide Institute.
-    relation{tuple_delimiter}Harbor Tide Institute{tuple_delimiter}Port Alder{tuple_delimiter}located in{tuple_delimiter}The Harbor Tide Institute is a research station in Port Alder.
-    relation{tuple_delimiter}Harbor Tide Institute{tuple_delimiter}KelpWatch Survey{tuple_delimiter}launched, runs{tuple_delimiter}The Harbor Tide Institute launched the KelpWatch survey in 2019.
-    relation{tuple_delimiter}KelpWatch Survey{tuple_delimiter}Kelp Canopy Cover{tuple_delimiter}measures, reports{tuple_delimiter}The KelpWatch survey measures kelp canopy cover, which fell from 62% in 2019 to 48% in 2022 in the northern bay.
+    entity{tuple_delimiter}mira okonkwo{tuple_delimiter}Person{tuple_delimiter}Mira Okonkwo is the director of the Harbor Tide Institute.
+    entity{tuple_delimiter}harbor tide institute{tuple_delimiter}Organization{tuple_delimiter}The Harbor Tide Institute is a marine research station in Port Alder that launched the KelpWatch survey in 2019.
+    entity{tuple_delimiter}port alder{tuple_delimiter}Location{tuple_delimiter}Port Alder is the town where the Harbor Tide Institute is based.
+    entity{tuple_delimiter}kelpwatch survey{tuple_delimiter}Method{tuple_delimiter}The KelpWatch survey, launched in 2019, measures kelp canopy cover every spring.
+    entity{tuple_delimiter}kelp canopy cover{tuple_delimiter}Metric{tuple_delimiter}Kelp canopy cover in the northern bay fell from 62% in 2019 to 48% in 2022.
+    relation{tuple_delimiter}mira okonkwo{tuple_delimiter}harbor tide institute{tuple_delimiter}leads, directs{tuple_delimiter}Mira Okonkwo directs the Harbor Tide Institute.
+    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}port alder{tuple_delimiter}located in{tuple_delimiter}The Harbor Tide Institute is a research station in Port Alder.
+    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}kelpwatch survey{tuple_delimiter}launched, runs{tuple_delimiter}The Harbor Tide Institute launched the KelpWatch survey in 2019.
+    relation{tuple_delimiter}kelpwatch survey{tuple_delimiter}kelp canopy cover{tuple_delimiter}measures, reports{tuple_delimiter}The KelpWatch survey measures kelp canopy cover, which fell from 62% in 2019 to 48% in 2022 in the northern bay.
     {completion_delimiter}
   - |
     Example 2, table given as JSON rows (illustrative content only, never reuse these names):
@@ -63,15 +66,15 @@ entity_extraction_examples:
     <table id="tb-1a2b3c-0001" format="json">[["Shift", "Loaves per hour", "Defect rate"], ["Early", "420", "1.8%"], ["Late", "385", "2.6%"]]</table>
 
     Output:
-    entity{tuple_delimiter}Bakery Output By Shift{tuple_delimiter}Data{tuple_delimiter}Table 2 compares loaves per hour and defect rate for the early and late bakery shifts.
-    entity{tuple_delimiter}Early Shift{tuple_delimiter}Concept{tuple_delimiter}The early shift produces 420 loaves per hour with a defect rate of 1.8%.
-    entity{tuple_delimiter}Late Shift{tuple_delimiter}Concept{tuple_delimiter}The late shift produces 385 loaves per hour with a defect rate of 2.6%.
-    entity{tuple_delimiter}Loaves Per Hour{tuple_delimiter}Metric{tuple_delimiter}Loaves per hour is the output rate reported for each shift in Table 2.
-    entity{tuple_delimiter}Defect Rate{tuple_delimiter}Metric{tuple_delimiter}Defect rate is the share of defective loaves reported for each shift in Table 2.
-    relation{tuple_delimiter}Bakery Output By Shift{tuple_delimiter}Early Shift{tuple_delimiter}compares, covers{tuple_delimiter}Table 2 reports the output and defect rate of the early shift.
-    relation{tuple_delimiter}Bakery Output By Shift{tuple_delimiter}Late Shift{tuple_delimiter}compares, covers{tuple_delimiter}Table 2 reports the output and defect rate of the late shift.
-    relation{tuple_delimiter}Early Shift{tuple_delimiter}Loaves Per Hour{tuple_delimiter}output rate{tuple_delimiter}The early shift produces 420 loaves per hour.
-    relation{tuple_delimiter}Early Shift{tuple_delimiter}Defect Rate{tuple_delimiter}quality, defects{tuple_delimiter}The early shift has a defect rate of 1.8%.
-    relation{tuple_delimiter}Late Shift{tuple_delimiter}Loaves Per Hour{tuple_delimiter}output rate{tuple_delimiter}The late shift produces 385 loaves per hour.
-    relation{tuple_delimiter}Late Shift{tuple_delimiter}Defect Rate{tuple_delimiter}quality, defects{tuple_delimiter}The late shift has a defect rate of 2.6%.
+    entity{tuple_delimiter}bakery output by shift{tuple_delimiter}Data{tuple_delimiter}Table 2 compares loaves per hour and defect rate for the early and late bakery shifts.
+    entity{tuple_delimiter}early shift{tuple_delimiter}Concept{tuple_delimiter}The early shift produces 420 loaves per hour with a defect rate of 1.8%.
+    entity{tuple_delimiter}late shift{tuple_delimiter}Concept{tuple_delimiter}The late shift produces 385 loaves per hour with a defect rate of 2.6%.
+    entity{tuple_delimiter}loaves per hour{tuple_delimiter}Metric{tuple_delimiter}Loaves per hour is the output rate reported for each shift in Table 2.
+    entity{tuple_delimiter}defect rate{tuple_delimiter}Metric{tuple_delimiter}Defect rate is the share of defective loaves reported for each shift in Table 2.
+    relation{tuple_delimiter}bakery output by shift{tuple_delimiter}early shift{tuple_delimiter}compares, covers{tuple_delimiter}Table 2 reports the output and defect rate of the early shift.
+    relation{tuple_delimiter}bakery output by shift{tuple_delimiter}late shift{tuple_delimiter}compares, covers{tuple_delimiter}Table 2 reports the output and defect rate of the late shift.
+    relation{tuple_delimiter}early shift{tuple_delimiter}loaves per hour{tuple_delimiter}output rate{tuple_delimiter}The early shift produces 420 loaves per hour.
+    relation{tuple_delimiter}early shift{tuple_delimiter}defect rate{tuple_delimiter}quality, defects{tuple_delimiter}The early shift has a defect rate of 1.8%.
+    relation{tuple_delimiter}late shift{tuple_delimiter}loaves per hour{tuple_delimiter}output rate{tuple_delimiter}The late shift produces 385 loaves per hour.
+    relation{tuple_delimiter}late shift{tuple_delimiter}defect rate{tuple_delimiter}quality, defects{tuple_delimiter}The late shift has a defect rate of 2.6%.
     {completion_delimiter}

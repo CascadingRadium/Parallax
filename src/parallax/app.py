@@ -8,6 +8,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, UploadFile
@@ -17,7 +18,7 @@ from lightrag.kg.shared_storage import finalize_share_data
 from lightrag.llm.openai import openai_complete_if_cache, openai_embed
 from lightrag.parser.routing import resolve_chunk_options
 from lightrag.utils import EmbeddingFunc
-from pydantic import BaseModel
+from pydantic import BaseModel, PositiveInt
 
 from parallax.backup import CORPUS_DIR, INDEX_DIR, backup_name, read_chunks, unpack_backup, write_backup
 from parallax.corpus import Corpus
@@ -31,6 +32,8 @@ log = logging.getLogger(__name__)
 
 class Question(BaseModel):
     question: str
+    mode: Literal["mix", "naive", "hybrid"] = "mix"
+    limit: PositiveInt | None = None
 
 
 def create_app() -> FastAPI:
@@ -198,11 +201,11 @@ def create_app() -> FastAPI:
 
     @app.post("/retrieve")
     async def search(body: Question) -> dict:
-        return await retrieve(body.question, rag, corpus)
+        return await retrieve(body.question, rag, corpus, body.mode, body.limit)
 
     @app.post("/chat")
     async def chat(body: Question) -> dict:
-        retrieval = await retrieve(body.question, rag, corpus)
+        retrieval = await retrieve(body.question, rag, corpus, body.mode, body.limit)
         return await generate(body.question, retrieval, llm)
 
     return app

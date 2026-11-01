@@ -94,6 +94,56 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /retrieve:
+    post:
+      summary: Search
+      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) or `hybrid` (graph only). `limit` caps the chunks returned.
+      operationId: search_retrieve_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Question'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '500':
+          description: The query failed or found nothing
+  /chat:
+    post:
+      summary: Chat
+      description: Answer a question from the retrieved chunks, entities and relationships. `mode` and `limit` work as in /retrieve.
+      operationId: chat_chat_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Question'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '500':
+          description: The query failed or found nothing
   /metrics:
     get:
       summary: Metrics
@@ -136,6 +186,29 @@ components:
       required:
       - file
       title: Body_restore_restore_post
+    Question:
+      properties:
+        question:
+          type: string
+          title: Question
+        mode:
+          type: string
+          enum:
+          - mix
+          - naive
+          - hybrid
+          default: mix
+          title: Mode
+        limit:
+          anyOf:
+          - type: integer
+            minimum: 1
+          - type: 'null'
+          title: Limit
+      type: object
+      required:
+      - question
+      title: Question
     HTTPValidationError:
       properties:
         detail:
