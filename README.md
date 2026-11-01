@@ -24,16 +24,9 @@ an NVIDIA GPU with 12 GB or more, a driver for CUDA 13 (580 or newer) and the NV
 the container refuses to start without a usable GPU. The HTTP API is specified in [`openapi.yaml`](openapi.yaml).
 
 ```bash
-docker compose up          # API on http://localhost:8000
-curl -F file=@Earnings_Report.pdf localhost:8000/ingest    # one PDF per call
-curl -F file=@Earnings_Report.pdf -F layout=@layout.tar localhost:8000/ingest    # skip Docling and use a prebuilt layout tar
-curl localhost:8000/metrics    # searchable, failed and ingesting PDF counts
-curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' localhost:8000/chat
-curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?", "mode": "hybrid", "limit": 40}' localhost:8000/retrieve    # mode is mix, naive or hybrid; limit caps the chunks returned
-curl -X POST localhost:8000/clear    # delete every PDF and the whole index; 409 while anything is ingesting
-curl -X POST -o backup.tar localhost:8000/backup    # download the PDFs and the index as one tar
-curl -F file=@backup.tar localhost:8000/restore    # 409 unless the index is empty
-curl localhost:8000/health    # 503 until the LLM, Docling and the encoder all answer
+docker compose up                                         # API on http://parallax:8000
+curl -F file=@Earnings_Report.pdf parallax:8000/ingest    # one PDF per call
+curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' parallax:8000/chat
 ```
 
 ## Dependencies
