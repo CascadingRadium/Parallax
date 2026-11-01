@@ -28,6 +28,8 @@ docker compose up          # API on http://localhost:8000
 curl -F file=@Earnings_Report.pdf localhost:8000/ingest    # one PDF per call
 curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' localhost:8000/search
 curl -X POST localhost:8000/clear    # delete every PDF and the whole index; 409 while anything is ingesting
+curl -H 'content-type: application/json' -d '{"path": "/opt/parallax/backups"}' localhost:8000/backup    # writes one tar there and returns its path
+curl -H 'content-type: application/json' -d '{"path": "/opt/parallax/backups/parallax-20260101-120000.tar"}' localhost:8000/restore    # 409 unless the index is empty
 ```
 
 ## Dependencies

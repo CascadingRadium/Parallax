@@ -3,17 +3,22 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
+import tempfile
 from contextlib import asynccontextmanager
 from functools import partial
+from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from lightrag import LightRAG
+from lightrag.kg.shared_storage import finalize_share_data
 from lightrag.llm.openai import openai_complete_if_cache, openai_embed
 from lightrag.parser.routing import resolve_chunk_options
 from lightrag.utils import EmbeddingFunc
 from pydantic import BaseModel
 
+from parallax.backup import CORPUS_DIR, INDEX_DIR, unpack_backup, write_backup
 from parallax.corpus import Corpus
 from parallax.generate import generate
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
@@ -25,6 +30,10 @@ log = logging.getLogger(__name__)
 
 class Question(BaseModel):
     question: str
+
+
+class Backup(BaseModel):
+    path: Path
 
 
 def create_app() -> FastAPI:
@@ -41,19 +50,39 @@ def create_app() -> FastAPI:
         temperature=0,
         extra_body={"chat_template_kwargs": {"enable_thinking": False}},
     )
-    rag = LightRAG(
-        working_dir=os.environ["INDEX_DIR"],
-        llm_model_name=llm_model,
-        addon_params={"entity_type_prompt_file": "parallax.yml"},
-        llm_model_func=llm,
-        role_llm_configs={"extract": {"func": extraction_func(llm)}},
-        embedding_func=EmbeddingFunc(
-            embedding_dim=encoder_dim,
-            max_token_size=encoder_max_tokens,
-            model_name=encoder_model,
-            func=partial(openai_embed.func, model=encoder_model, base_url=f"{os.environ['ENCODER_ENDPOINT']}/v1", api_key="EMPTY"),
-        ),
-    )
+
+    def build_rag() -> LightRAG:
+        return LightRAG(
+            working_dir=os.environ["INDEX_DIR"],
+            llm_model_name=llm_model,
+            addon_params={"entity_type_prompt_file": "parallax.yml"},
+            llm_model_func=llm,
+            role_llm_configs={"extract": {"func": extraction_func(llm)}},
+            embedding_func=EmbeddingFunc(
+                embedding_dim=encoder_dim,
+                max_token_size=encoder_max_tokens,
+                model_name=encoder_model,
+                func=partial(openai_embed.func, model=encoder_model, base_url=f"{os.environ['ENCODER_ENDPOINT']}/v1", api_key="EMPTY"),
+            ),
+        )
+
+    rag = build_rag()
+
+    def storages() -> list:
+        return [
+            rag.llm_response_cache,
+            rag.text_chunks,
+            rag.full_docs,
+            rag.full_entities,
+            rag.full_relations,
+            rag.entity_chunks,
+            rag.relation_chunks,
+            rag.entities_vdb,
+            rag.relationships_vdb,
+            rag.chunks_vdb,
+            rag.chunk_entity_relation_graph,
+            rag.doc_status,
+        ]
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -126,22 +155,43 @@ def create_app() -> FastAPI:
     async def clear() -> None:
         if (await metrics())["ingesting"] > 0:
             raise HTTPException(409, "ingest in progress")
-        storages = [
-            rag.llm_response_cache,
-            rag.text_chunks,
-            rag.full_docs,
-            rag.full_entities,
-            rag.full_relations,
-            rag.entity_chunks,
-            rag.relation_chunks,
-            rag.entities_vdb,
-            rag.relationships_vdb,
-            rag.chunks_vdb,
-            rag.chunk_entity_relation_graph,
-            rag.doc_status,
-        ]
-        await asyncio.gather(*(storage.drop() for storage in storages))
+        await asyncio.gather(*(storage.drop() for storage in storages()))
         corpus.clear()
+
+    @app.post("/backup", status_code=201)
+    async def backup(body: Backup) -> dict[str, str]:
+        folder = body.path.resolve()
+        if any(folder.is_relative_to(Path(root).resolve()) for root in (corpus.root, rag.working_dir)):
+            raise HTTPException(400, "backup path is inside the corpus or the index")
+        if (await metrics())["ingesting"] > 0:
+            raise HTTPException(409, "ingest in progress")
+        await asyncio.gather(*(storage.index_done_callback() for storage in storages()))
+        # Runs on the event loop on purpose: no ingest can start halfway through.
+        try:
+            return {"file": str(write_backup(folder, corpus.root, Path(rag.working_dir)))}
+        except OSError as error:
+            raise HTTPException(500, f"backup failed: {error}") from None
+
+    @app.post("/restore", status_code=204)
+    async def restore(body: Backup) -> None:
+        nonlocal rag
+        if any((await metrics()).values()):
+            raise HTTPException(409, "index is not empty, call /clear first")
+        if not body.path.is_file():
+            raise HTTPException(404, "backup file not found")
+        with tempfile.TemporaryDirectory(dir=corpus.root.parent) as folder:
+            try:
+                unpack_backup(body.path, Path(folder))
+            except ValueError as error:
+                raise HTTPException(400, f"invalid backup: {error}") from None
+            await rag.finalize_storages()
+            finalize_share_data()
+            try:
+                shutil.copytree(Path(folder) / CORPUS_DIR, corpus.root, dirs_exist_ok=True)
+                shutil.copytree(Path(folder) / INDEX_DIR, rag.working_dir, dirs_exist_ok=True)
+            finally:
+                rag = build_rag()
+                await rag.initialize_storages()
 
     @app.get("/metrics")
     async def metrics() -> dict[str, int]:
