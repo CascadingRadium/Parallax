@@ -5,12 +5,93 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - parallax-data:/data
-      - parallax-models:/models
+      - parallax-root:/opt/parallax
+    environment:
+      PROMPT_DIR: /opt/prompts
+      INPUT_DIR: /opt/parallax/data
+      INDEX_DIR: /opt/parallax/index
+      LLM_ENDPOINT: http://llm:8001
+      DOCLING_ENDPOINT: http://docling:8002
+      ENCODER_ENDPOINT: http://encoder:8003
+      LLM_MODEL: cyankiwi/Qwen3.5-4B-AWQ-4bit
+      ENCODER_MODEL: Qwen/Qwen3-Embedding-0.6B
+      ENCODER_DIM: "1024"
+      ENCODER_MAX_TOKENS: "32768"
+      MAX_ASYNC: "32"
+      VLM_PROCESS_ENABLE: "true"
+      DOCLING_DO_OCR: "true"
+      DOCLING_OCR_PRESET: rapidocr
+      DOCLING_OCR_LANG: en
+    depends_on:
+      llm:
+        condition: service_healthy
+      docling:
+        condition: service_healthy
+      encoder:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
+
+  llm:
+    image: vllm/vllm-openai:v0.32.0
+    command:
+      - cyankiwi/Qwen3.5-4B-AWQ-4bit
+      - --port=8001
+      - --gpu-memory-utilization=0.60
+      - --max-model-len=32768
+      - --max-num-seqs=32
+      - --limit-mm-per-prompt={"video":0}
+    environment:
+      HF_HOME: /opt/parallax/models
+      VLLM_CACHE_ROOT: /opt/parallax/vllm-cache
+    volumes:
+      - parallax-root:/opt/parallax
+    ipc: host
     gpus: all
     restart: unless-stopped
-    stop_grace_period: 2m
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8001/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30m
+
+  docling:
+    image: ghcr.io/docling-project/docling-serve-cu130:v1.38.2
+    environment:
+      UVICORN_PORT: "8002"
+      DOCLING_DEVICE: cuda
+    gpus: all
+    restart: unless-stopped
+    depends_on:
+      llm:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8002/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10m
+
+  encoder:
+    image: ghcr.io/michaelfeil/infinity_v3:nvidia-3.0.0
+    command:
+      - --port=8003
+      - --model-id=Qwen/Qwen3-Embedding-0.6B
+      - --torch-device=cuda
+      - --huggingface-hub-cache=/opt/parallax/models
+    volumes:
+      - parallax-root:/opt/parallax
+    gpus: all
+    restart: unless-stopped
+    depends_on:
+      llm:
+        condition: service_healthy
 
 volumes:
-  parallax-data:
-  parallax-models:
+  parallax-root:

@@ -1,5 +1,0 @@
-# Separate environment for the docling-serve process LightRAG talks to over HTTP.
-# Kept out of the main requirements.txt on purpose (it brings ~80 extra packages).
-# Created by parallax.parsing.docling_service.DoclingService.install() (or by hand:
-#   python -m venv .venvs/docling && .venvs/docling/bin/pip install -r parallax/parsing/requirements-docling.txt)
-docling-serve==1.37.0

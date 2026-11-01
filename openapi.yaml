@@ -1,101 +1,96 @@
 openapi: 3.1.0
 info:
   title: Parallax
-  description: 'HTTP API of Parallax: upload PDFs, they ingest themselves, ask questions
-    grounded in the pages.'
+  description: 'Chat with your PDFs: text, tables, charts and images. Every answer cited to the page.'
   version: 0.1.0
 paths:
   /health:
     get:
       summary: Health
-      description: 'Liveness for the Docker healthcheck: the vLLM server answers (unless
-        Docling has the GPU) and the pump and both
-
-        workers are running.'
+      description: Check that the LLM, Docling and the encoder all answer.
       operationId: health_health_get
       responses:
         '200':
-          description: Successful Response
+          description: Every backing service is healthy
           content:
             application/json:
-              schema:
-                additionalProperties: true
-                type: object
-                title: Response Health Health Get
+              schema: {}
+        '503':
+          description: A backing service is down or unhealthy
   /ingest:
-    get:
-      summary: Ingest Status
-      operationId: ingest_status_ingest_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/IndexOut'
     post:
-      summary: Add Pdf
-      operationId: add_pdf_ingest_post
+      summary: Add
+      description: Upload exactly one PDF and optionally a tar holding its layout JSONL file at the root and its images under layout_images/. With a tar, Docling parsing and VLM analysis are skipped and each layout row with text becomes one chunk. Any other form part is rejected.
+      operationId: add_ingest_post
       requestBody:
         content:
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/Body_add_pdf_ingest_post'
+              $ref: '#/components/schemas/Body_add_ingest_post'
         required: true
       responses:
         '201':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/DocumentOut'
+              schema: {}
+        '400':
+          description: Extra form parts, the file has no name, or the layout tar is invalid
+        '409':
+          description: A PDF with this name is already ingested
+        '415':
+          description: The file is not a PDF
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /metrics:
-    get:
-      summary: Metrics
-      description: The documents still being ingested, each with the stage it is in,
-        how long it has been in the pipeline and its chunk count.
-      operationId: metrics_metrics_get
+  /clear:
+    post:
+      summary: Clear
+      description: Delete every PDF and the whole index. Refused while any PDF is ingesting.
+      operationId: clear_clear_post
+      responses:
+        '204':
+          description: Successful Response
+        '409':
+          description: Ingest in progress (`ingesting` in /metrics is above 0); nothing was cleared
+  /backup:
+    post:
+      summary: Backup
+      description: Download the corpus and the index as one uncompressed tar. The API does not answer other requests while the tar is being built.
+      operationId: backup_backup_post
       responses:
         '200':
-          description: Successful Response
+          description: The backup tar
           content:
-            application/json:
+            application/x-tar:
               schema:
-                $ref: '#/components/schemas/MetricsOut'
-  /search:
+                type: string
+                contentMediaType: application/octet-stream
+        '409':
+          description: Ingest in progress (`ingesting` in /metrics is above 0); nothing was written
+        '500':
+          description: Building the tar failed
+  /restore:
     post:
-      summary: Search
-      description: The answer and the evidence it came from (PDF, pages, an excerpt
-        of each chunk).
-      operationId: search_search_post
+      summary: Restore
+      description: Upload a tar from /backup to put its corpus and index back into INPUT_DIR and INDEX_DIR, then reload the index. Refused unless every count in /metrics is 0. Send no other requests until it returns.
+      operationId: restore_restore_post
       requestBody:
         content:
-          application/json:
+          multipart/form-data:
             schema:
-              $ref: '#/components/schemas/SearchIn'
+              $ref: '#/components/schemas/Body_restore_restore_post'
         required: true
       responses:
-        '200':
+        '204':
           description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SearchOut'
+        '400':
+          description: The file is not a Parallax backup tar; nothing was changed
         '409':
-          description: Conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/NotReadyOut'
-        '503':
-          description: 'the LLM is not on the GPU: a PDF is being parsed, or the LLM
-            is starting'
+          description: The index is not empty; call /clear first
         '422':
           description: Validation Error
           content:
@@ -104,15 +99,14 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
   /retrieve:
     post:
-      summary: Retrieve
-      description: 'Retrieval only: entities, relations and chunks (with PDF pages).
-        Nothing is generated.'
-      operationId: retrieve_retrieve_post
+      summary: Search
+      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) or `hybrid` (graph only). `limit` caps the chunks returned.
+      operationId: search_retrieve_post
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/RetrieveIn'
+              $ref: '#/components/schemas/Question'
         required: true
       responses:
         '200':
@@ -120,33 +114,25 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RetrieveOut'
-        '409':
-          description: Conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/NotReadyOut'
-        '503':
-          description: 'the LLM is not on the GPU: a PDF is being parsed, or the LLM
-            is starting'
+                $ref: '#/components/schemas/Retrieval'
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /rag:
+        '500':
+          description: The query failed or found nothing
+  /chat:
     post:
-      summary: Rag
-      description: Retrieval, then the LLM answers from a prompt made of the retrieval
-        output and the question.
-      operationId: rag_rag_post
+      summary: Chat
+      description: Answer a question from the retrieved chunks, entities and relationships. `mode` and `limit` work as in /retrieve.
+      operationId: chat_chat_post
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/RagIn'
+              $ref: '#/components/schemas/Question'
         required: true
       responses:
         '200':
@@ -154,25 +140,49 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/RagOut'
-        '409':
-          description: Conflict
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/NotReadyOut'
-        '503':
-          description: 'the LLM is not on the GPU: a PDF is being parsed, or the LLM
-            is starting'
+                $ref: '#/components/schemas/Answer'
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+        '500':
+          description: The query failed or found nothing
+  /metrics:
+    get:
+      summary: Metrics
+      description: Count PDFs by state. `searchable` have finished, `failed` have failed and `ingesting` are queued or running.
+      operationId: metrics_metrics_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: integer
+                type: object
+                title: Response Metrics Metrics Get
 components:
   schemas:
-    Body_add_pdf_ingest_post:
+    Body_add_ingest_post:
+      properties:
+        file:
+          type: string
+          contentMediaType: application/octet-stream
+          title: File
+        layout:
+          anyOf:
+          - type: string
+            contentMediaType: application/octet-stream
+          - type: 'null'
+          title: Layout
+      type: object
+      required:
+      - file
+      title: Body_add_ingest_post
+    Body_restore_restore_post:
       properties:
         file:
           type: string
@@ -181,157 +191,124 @@ components:
       type: object
       required:
       - file
-      title: Body_add_pdf_ingest_post
-    ChunkOut:
+      title: Body_restore_restore_post
+    Question:
       properties:
-        chunk_id:
+        question:
           type: string
-          title: Chunk Id
-        document:
+          title: Question
+        mode:
           type: string
-          title: Document
-          description: the PDF
-        pages:
-          items:
-            type: integer
-          type: array
-          title: Pages
-          description: 1-based pages of the PDF
-        kind:
-          type: string
-          title: Kind
-          description: text | table | image | equation
-        text:
-          type: string
-          title: Text
-          description: the chunk text; for a table or image, the model's description
-            of it
-        tables:
-          items:
-            $ref: '#/components/schemas/TableOut'
-          type: array
-          title: Tables
-          description: the actual table rows, for table chunks
-          default: []
-        images:
-          items:
-            $ref: '#/components/schemas/ImageOut'
-          type: array
-          title: Images
-          description: the actual images, for image chunks
-          default: []
-      type: object
-      required:
-      - chunk_id
-      - document
-      - pages
-      - kind
-      - text
-      title: ChunkOut
-    DocumentMetricsOut:
-      properties:
-        name:
-          type: string
-          title: Name
-        stage:
-          type: string
-          title: Stage
-          description: queued | feature_extraction | awaiting_indexing | content_loading
-            | content_analysis | chunk_processing | finalizing
-        size_bytes:
-          type: integer
-          title: Size Bytes
-        elapsed_seconds:
-          type: number
-          title: Elapsed Seconds
-          description: time since the document entered the ingest pipeline
-        chunks_total:
+          enum:
+          - mix
+          - naive
+          - hybrid
+          default: mix
+          title: Mode
+        limit:
           anyOf:
           - type: integer
+            minimum: 1
           - type: 'null'
-          title: Chunks Total
-          description: chunks the document was split into; known once chunk processing
-            starts
+          title: Limit
       type: object
       required:
-      - name
-      - stage
-      - size_bytes
-      - elapsed_seconds
-      title: DocumentMetricsOut
-    DocumentOut:
+      - question
+      title: Question
+    Chunk:
       properties:
-        name:
-          type: string
-          title: Name
-        size_bytes:
-          type: integer
-          title: Size Bytes
-        state:
-          type: string
-          title: State
-          description: queued | parsing | parsed | ingesting | searchable | failed
-        searchable:
-          type: boolean
-          title: Searchable
-          description: 'fully ingested: in the knowledge graph, the chunk store and
-            the search indexes'
-        error:
-          type: string
-          title: Error
-          description: why it failed, when state is failed
-          default: ''
-      type: object
-      required:
-      - name
-      - size_bytes
-      - state
-      - searchable
-      title: DocumentOut
-    EntityOut:
-      properties:
-        name:
-          type: string
-          title: Name
-        type:
-          type: string
-          title: Type
-        description:
-          type: string
-          title: Description
-      type: object
-      required:
-      - name
-      - type
-      - description
-      title: EntityOut
-    EvidenceOut:
-      properties:
-        document:
-          type: string
-          title: Document
-        pages:
-          items:
-            type: integer
-          type: array
-          title: Pages
         chunk_id:
           type: string
-          title: Chunk Id
-        kind:
+        text:
           type: string
-          title: Kind
-        excerpt:
-          type: string
-          title: Excerpt
-          default: ''
+        layout:
+          type: integer
+          description: Layout row of the chunk. Present only for PDFs ingested with a layout tar.
+        tables:
+          type: array
+          items:
+            type: object
+        images:
+          type: array
+          items:
+            type: object
+        equations:
+          type: array
+          items:
+            type: object
+        coordinates:
+          type: array
+          items:
+            type: object
       type: object
       required:
-      - document
-      - pages
       - chunk_id
-      - kind
-      title: EvidenceOut
+      - text
+      - tables
+      - images
+      - equations
+      - coordinates
+    Document:
+      properties:
+        name:
+          type: string
+        chunks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chunk'
+      type: object
+      required:
+      - name
+      - chunks
+    Retrieval:
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Document'
+        entities:
+          type: array
+          items:
+            type: object
+        relationships:
+          type: array
+          items:
+            type: object
+      type: object
+      required:
+      - documents
+      - entities
+      - relationships
+    Source:
+      properties:
+        name:
+          type: string
+        chunk_id:
+          type: string
+        pages:
+          type: array
+          items:
+            type: integer
+        text:
+          type: string
+      type: object
+      required:
+      - name
+      - chunk_id
+      - pages
+      - text
+    Answer:
+      properties:
+        answer:
+          type: string
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+      type: object
+      required:
+      - answer
+      - sources
     HTTPValidationError:
       properties:
         detail:
@@ -341,272 +318,6 @@ components:
           title: Detail
       type: object
       title: HTTPValidationError
-    ImageOut:
-      properties:
-        mime:
-          type: string
-          title: Mime
-        caption:
-          type: string
-          title: Caption
-          default: ''
-        data_base64:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Data Base64
-          description: the image bytes, base64; null when include_images is false
-      type: object
-      required:
-      - mime
-      title: ImageOut
-    IndexOut:
-      properties:
-        state:
-          type: string
-          title: State
-          description: empty | ingesting | ready (every PDF searchable or failed)
-        counts:
-          additionalProperties:
-            type: integer
-          type: object
-          title: Counts
-          description: PDFs per state
-        documents:
-          items:
-            $ref: '#/components/schemas/DocumentOut'
-          type: array
-          title: Documents
-      type: object
-      required:
-      - state
-      - counts
-      - documents
-      title: IndexOut
-    MetricsOut:
-      properties:
-        documents:
-          items:
-            $ref: '#/components/schemas/DocumentMetricsOut'
-          type: array
-          title: Documents
-          description: documents still being ingested; searchable and failed ones
-            are not listed
-      type: object
-      required:
-      - documents
-      title: MetricsOut
-    NotReadyOut:
-      properties:
-        state:
-          type: string
-          title: State
-        message:
-          type: string
-          title: Message
-      type: object
-      required:
-      - state
-      - message
-      title: NotReadyOut
-    RagIn:
-      properties:
-        question:
-          type: string
-          minLength: 1
-          title: Question
-        mode:
-          type: string
-          enum:
-          - mix
-          - local
-          - global
-          - hybrid
-          - naive
-          title: Mode
-          description: 'LightRAG retrieval mode: mix, local, global, hybrid or naive'
-          default: mix
-        include_images:
-          type: boolean
-          title: Include Images
-          description: send the actual images (base64) of image chunks in the retrieval
-          default: false
-        return_prompt:
-          type: boolean
-          title: Return Prompt
-          description: include the exact prompt sent to the generator
-          default: false
-      type: object
-      required:
-      - question
-      title: RagIn
-    RagOut:
-      properties:
-        answer:
-          type: string
-          title: Answer
-        retrieval:
-          $ref: '#/components/schemas/RetrieveOut'
-        prompt:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Prompt
-      type: object
-      required:
-      - answer
-      - retrieval
-      title: RagOut
-    RelationOut:
-      properties:
-        src:
-          type: string
-          title: Src
-        tgt:
-          type: string
-          title: Tgt
-        description:
-          type: string
-          title: Description
-        keywords:
-          type: string
-          title: Keywords
-      type: object
-      required:
-      - src
-      - tgt
-      - description
-      - keywords
-      title: RelationOut
-    RetrieveIn:
-      properties:
-        question:
-          type: string
-          minLength: 1
-          title: Question
-        mode:
-          type: string
-          enum:
-          - mix
-          - local
-          - global
-          - hybrid
-          - naive
-          title: Mode
-          description: 'LightRAG retrieval mode: mix, local, global, hybrid or naive'
-          default: mix
-        include_images:
-          type: boolean
-          title: Include Images
-          description: send the actual images (base64) of image chunks
-          default: true
-      type: object
-      required:
-      - question
-      title: RetrieveIn
-    RetrieveOut:
-      properties:
-        question:
-          type: string
-          title: Question
-        entities:
-          items:
-            $ref: '#/components/schemas/EntityOut'
-          type: array
-          title: Entities
-        relations:
-          items:
-            $ref: '#/components/schemas/RelationOut'
-          type: array
-          title: Relations
-        chunks:
-          items:
-            $ref: '#/components/schemas/ChunkOut'
-          type: array
-          title: Chunks
-      type: object
-      required:
-      - question
-      - entities
-      - relations
-      - chunks
-      title: RetrieveOut
-    SearchIn:
-      properties:
-        question:
-          type: string
-          minLength: 1
-          title: Question
-        mode:
-          type: string
-          enum:
-          - mix
-          - local
-          - global
-          - hybrid
-          - naive
-          title: Mode
-          description: 'LightRAG retrieval mode: mix, local, global, hybrid or naive'
-          default: mix
-      type: object
-      required:
-      - question
-      title: SearchIn
-    SearchOut:
-      properties:
-        answer:
-          type: string
-          title: Answer
-        evidence:
-          items:
-            $ref: '#/components/schemas/EvidenceOut'
-          type: array
-          title: Evidence
-        entities:
-          items:
-            type: string
-          type: array
-          title: Entities
-        relations:
-          items:
-            prefixItems:
-            - type: string
-            - type: string
-            type: array
-            maxItems: 2
-            minItems: 2
-          type: array
-          title: Relations
-      type: object
-      required:
-      - answer
-      - evidence
-      - entities
-      - relations
-      title: SearchOut
-    TableOut:
-      properties:
-        rows:
-          items:
-            items:
-              type: string
-            type: array
-          type: array
-          title: Rows
-        caption:
-          type: string
-          title: Caption
-          default: ''
-        footnotes:
-          items:
-            type: string
-          type: array
-          title: Footnotes
-          default: []
-      type: object
-      required:
-      - rows
-      title: TableOut
     ValidationError:
       properties:
         loc:
@@ -633,3 +344,4 @@ components:
       - msg
       - type
       title: ValidationError
+
