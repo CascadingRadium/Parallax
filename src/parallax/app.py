@@ -24,7 +24,6 @@ from parallax.backup import CORPUS_DIR, INDEX_DIR, backup_name, read_chunks, unp
 from parallax.corpus import Corpus
 from parallax.generate import generate
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
-from parallax.normalize import extraction_func
 from parallax.retrieve import retrieve
 
 log = logging.getLogger(__name__)
@@ -57,7 +56,6 @@ def create_app() -> FastAPI:
             llm_model_name=llm_model,
             addon_params={"entity_type_prompt_file": "parallax.yml"},
             llm_model_func=llm,
-            role_llm_configs={"extract": {"func": extraction_func(llm)}},
             embedding_func=EmbeddingFunc(
                 embedding_dim=encoder_dim,
                 max_token_size=encoder_max_tokens,
