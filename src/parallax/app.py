@@ -151,9 +151,8 @@ def create_app() -> FastAPI:
         return {"searchable": searchable, "failed": failed, "ingesting": sum(counts.values()) - searchable - failed}
 
     @app.post("/retrieve")
-    async def search(body: Question) -> list[dict]:
-        retrieval = await retrieve(body.question, rag, corpus)
-        return retrieval["documents"]
+    async def search(body: Question) -> dict:
+        return await retrieve(body.question, rag, corpus)
 
     @app.post("/chat")
     async def chat(body: Question) -> dict:
