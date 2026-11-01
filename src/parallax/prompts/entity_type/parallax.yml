@@ -5,7 +5,7 @@ entity_types_guidance: |
   - Write only complete rows with every field filled. Never explain, review or reason.
   - Write each row once. When every fact is written, stop.
   - Write at most 40 rows, most important facts first.
-  - In a follow-up response, write only facts not yet written, at most 10 rows. If nothing is missing, write only the completion signal.
+  - A follow-up response covers only facts the first response missed. If it missed nothing, write only the completion signal.
   - Use only facts stated in the input text.
   - Write all names in lowercase and singular.
   - Copy numbers, units and dates as written.
@@ -13,6 +13,8 @@ entity_types_guidance: |
   - If the input text only lists names, write one entity row per name and no relation rows. A list states no fact about its items.
   - For a table, write one entity per row item with that row's values in its description. Never write one row per cell.
   - A relation row links exactly two entities.
+  - If the input text is code in any programming, scripting or query language, such as SQL, write only the completion signal.
+  - Ignore illegible words completely.
 
 entity_extraction_examples:
   - |
@@ -78,4 +80,26 @@ entity_extraction_examples:
     entity{tuple_delimiter}bergen{tuple_delimiter}other{tuple_delimiter}Bergen is a name listed in the input.
     entity{tuple_delimiter}tromso{tuple_delimiter}other{tuple_delimiter}Tromso is a name listed in the input.
     entity{tuple_delimiter}stavanger{tuple_delimiter}other{tuple_delimiter}Stavanger is a name listed in the input.
+    {completion_delimiter}
+  - |
+    Example 5, code (illustrative content only, never reuse these names):
+
+    Input text:
+    for i in range(n): total += values[i]
+
+    Output:
+    {completion_delimiter}
+  - |
+    Example 6, illegible words (illustrative content only, never reuse these names):
+
+    Input text:
+    The Lumen ferry xq7~ vrn sails from Alda to Brin. kJ3# Tick ets cost 12 euros.
+
+    Output:
+    entity{tuple_delimiter}lumen ferry{tuple_delimiter}other{tuple_delimiter}The Lumen ferry sails from Alda to Brin.
+    entity{tuple_delimiter}alda{tuple_delimiter}other{tuple_delimiter}Alda is where the Lumen ferry sails from.
+    entity{tuple_delimiter}brin{tuple_delimiter}other{tuple_delimiter}Brin is where the Lumen ferry sails to.
+    entity{tuple_delimiter}ticket{tuple_delimiter}other{tuple_delimiter}Tickets cost 12 euros.
+    relation{tuple_delimiter}lumen ferry{tuple_delimiter}alda{tuple_delimiter}sails from{tuple_delimiter}The Lumen ferry sails from Alda.
+    relation{tuple_delimiter}lumen ferry{tuple_delimiter}brin{tuple_delimiter}sails to{tuple_delimiter}The Lumen ferry sails to Brin.
     {completion_delimiter}
