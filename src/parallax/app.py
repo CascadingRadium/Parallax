@@ -31,15 +31,14 @@ def create_app() -> FastAPI:
     endpoints = [os.environ[var] for var in ("LLM_ENDPOINT", "DOCLING_ENDPOINT", "ENCODER_ENDPOINT")]
     corpus = Corpus(os.environ["INPUT_DIR"])
     pending = asyncio.Event()
-    llm_model, encoder_model, llm_max_tokens = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"], os.environ["LLM_MAX_TOKENS"]
-    encoder_max_tokens = int(os.environ["ENCODER_MAX_TOKENS"])
+    llm_model, encoder_model = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"]
+    encoder_dim, encoder_max_tokens =int(os.environ["ENCODER_DIM"]), int(os.environ["ENCODER_MAX_TOKENS"])
     llm = partial(
         openai_complete_if_cache,
         llm_model,
         base_url=f"{os.environ['LLM_ENDPOINT']}/v1",
         api_key="EMPTY",
         temperature=0,
-        max_tokens=int(llm_max_tokens),
         extra_body={"chat_template_kwargs": {"enable_thinking": False}},
     )
     rag = LightRAG(
@@ -49,7 +48,7 @@ def create_app() -> FastAPI:
         llm_model_func=llm,
         role_llm_configs={"extract": {"func": extraction_func(llm)}},
         embedding_func=EmbeddingFunc(
-            embedding_dim=int(os.environ["ENCODER_DIM"]),
+            embedding_dim=encoder_dim,
             max_token_size=encoder_max_tokens,
             model_name=encoder_model,
             func=partial(openai_embed.func, model=encoder_model, base_url=f"{os.environ['ENCODER_ENDPOINT']}/v1", api_key="EMPTY"),

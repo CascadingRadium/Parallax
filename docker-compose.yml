@@ -14,14 +14,11 @@ services:
       DOCLING_ENDPOINT: http://docling:8002
       ENCODER_ENDPOINT: http://encoder:8003
       LLM_MODEL: cyankiwi/Qwen3.5-4B-AWQ-4bit
-      LLM_MAX_TOKENS: "16384"
-      MAX_TOTAL_TOKENS: "16384"
-      MAX_GLEANING: "0"
       ENCODER_MODEL: Qwen/Qwen3-Embedding-0.6B
       ENCODER_DIM: "1024"
       ENCODER_MAX_TOKENS: "32768"
       MAX_ASYNC: "32"
-      VLM_PROCESS_ENABLE: "true"  
+      VLM_PROCESS_ENABLE: "true"
       DOCLING_DO_OCR: "true"
       DOCLING_OCR_PRESET: rapidocr
       DOCLING_OCR_LANG: en
@@ -34,7 +31,7 @@ services:
         condition: service_started
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -58,7 +55,7 @@ services:
     gpus: all
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      test: [ "CMD", "curl", "-f", "http://localhost:8001/health" ]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -75,7 +72,7 @@ services:
       llm:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      test: [ "CMD", "curl", "-f", "http://localhost:8002/health" ]
       interval: 10s
       timeout: 5s
       retries: 3
