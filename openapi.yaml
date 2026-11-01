@@ -100,7 +100,7 @@ paths:
   /retrieve:
     post:
       summary: Search
-      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) or `hybrid` (graph only). `limit` caps the chunks returned.
+      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) or `hybrid` (graph only). `chunk_top_k` caps the chunks returned. `graph_top_k` sets how many entities and relations graph search starts from and only applies to `hybrid` and `mix`.
       operationId: search_retrieve_post
       requestBody:
         content:
@@ -126,7 +126,7 @@ paths:
   /chat:
     post:
       summary: Chat
-      description: Answer a question from the retrieved chunks, entities and relationships. `mode` and `limit` work as in /retrieve.
+      description: Answer a question from the retrieved chunks, entities and relationships. `mode`, `chunk_top_k` and `graph_top_k` work as in /retrieve.
       operationId: chat_chat_post
       requestBody:
         content:
@@ -205,12 +205,18 @@ components:
           - hybrid
           default: mix
           title: Mode
-        limit:
+        chunk_top_k:
           anyOf:
           - type: integer
             minimum: 1
           - type: 'null'
-          title: Limit
+          title: Chunk Top K
+        graph_top_k:
+          anyOf:
+          - type: integer
+            minimum: 1
+          - type: 'null'
+          title: Graph Top K
       type: object
       required:
       - question
