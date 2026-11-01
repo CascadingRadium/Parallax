@@ -1,30 +1,35 @@
 from __future__ import annotations
 
 import tarfile
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import BinaryIO
 
 CORPUS_DIR = "data"
 INDEX_DIR = "index"
+CHUNK_BYTES = 1024 * 1024
 
 
-def write_backup(folder: Path, corpus: Path, index: Path) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"parallax-{datetime.now(UTC):%Y%m%d-%H%M%S}.tar"
-    partial = target.with_suffix(".partial")
+def backup_name() -> str:
+    return f"parallax-{datetime.now(UTC):%Y%m%d-%H%M%S}.tar"
+
+
+def write_backup(file: BinaryIO, corpus: Path, index: Path) -> None:
+    with tarfile.open(fileobj=file, mode="w:") as tar:
+        tar.add(corpus, arcname=CORPUS_DIR)
+        tar.add(index, arcname=INDEX_DIR)
+
+
+def read_chunks(file: BinaryIO) -> Iterator[bytes]:
+    with file:
+        while chunk := file.read(CHUNK_BYTES):
+            yield chunk
+
+
+def unpack_backup(file: BinaryIO, folder: Path) -> None:
     try:
-        with tarfile.open(partial, "w:") as tar:
-            tar.add(corpus, arcname=CORPUS_DIR)
-            tar.add(index, arcname=INDEX_DIR)
-    except OSError:
-        partial.unlink(missing_ok=True)
-        raise
-    return partial.rename(target)
-
-
-def unpack_backup(file: Path, folder: Path) -> None:
-    try:
-        with tarfile.open(file, "r:") as tar:
+        with tarfile.open(fileobj=file, mode="r:") as tar:
             tar.extractall(folder, filter="data")
     except tarfile.TarError as error:
         raise ValueError(f"not a tar file: {error}") from None

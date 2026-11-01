@@ -56,54 +56,36 @@ paths:
   /backup:
     post:
       summary: Backup
-      description: Write the corpus and the index into one uncompressed tar named `parallax-<UTC time>.tar` inside the folder at `path`, creating the folder if needed. The path is on the server, so the tar lasts only if it is on a mounted volume. The API does not answer other requests during the write.
+      description: Download the corpus and the index as one uncompressed tar. The API does not answer other requests while the tar is being built.
       operationId: backup_backup_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Backup'
-        required: true
       responses:
-        '201':
-          description: The full path of the tar
+        '200':
+          description: The backup tar
           content:
-            application/json:
+            application/x-tar:
               schema:
-                additionalProperties:
-                  type: string
-                type: object
-                title: Response Backup Backup Post
-        '400':
-          description: The path is inside the corpus or the index
+                type: string
+                contentMediaType: application/octet-stream
         '409':
           description: Ingest in progress (`ingesting` in /metrics is above 0); nothing was written
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
         '500':
-          description: The write failed; the partial tar was removed
+          description: Building the tar failed
   /restore:
     post:
       summary: Restore
-      description: Put the corpus and the index from the tar at `path`, made by /backup, back into INPUT_DIR and INDEX_DIR, then reload the index. Refused unless every count in /metrics is 0. Send no other requests until it returns.
+      description: Upload a tar from /backup to put its corpus and index back into INPUT_DIR and INDEX_DIR, then reload the index. Refused unless every count in /metrics is 0. Send no other requests until it returns.
       operationId: restore_restore_post
       requestBody:
         content:
-          application/json:
+          multipart/form-data:
             schema:
-              $ref: '#/components/schemas/Backup'
+              $ref: '#/components/schemas/Body_restore_restore_post'
         required: true
       responses:
         '204':
           description: Successful Response
         '400':
           description: The file is not a Parallax backup tar; nothing was changed
-        '404':
-          description: No file at the path
         '409':
           description: The index is not empty; call /clear first
         '422':
@@ -128,16 +110,6 @@ paths:
                 title: Response Metrics Metrics Get
 components:
   schemas:
-    Backup:
-      properties:
-        path:
-          type: string
-          format: path
-          title: Path
-      type: object
-      required:
-      - path
-      title: Backup
     Body_add_ingest_post:
       properties:
         file:
@@ -154,6 +126,16 @@ components:
       required:
       - file
       title: Body_add_ingest_post
+    Body_restore_restore_post:
+      properties:
+        file:
+          type: string
+          contentMediaType: application/octet-stream
+          title: File
+      type: object
+      required:
+      - file
+      title: Body_restore_restore_post
     HTTPValidationError:
       properties:
         detail:

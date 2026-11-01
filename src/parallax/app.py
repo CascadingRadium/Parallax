@@ -11,6 +11,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from lightrag import LightRAG
 from lightrag.kg.shared_storage import finalize_share_data
 from lightrag.llm.openai import openai_complete_if_cache, openai_embed
@@ -18,7 +19,7 @@ from lightrag.parser.routing import resolve_chunk_options
 from lightrag.utils import EmbeddingFunc
 from pydantic import BaseModel
 
-from parallax.backup import CORPUS_DIR, INDEX_DIR, unpack_backup, write_backup
+from parallax.backup import CORPUS_DIR, INDEX_DIR, backup_name, read_chunks, unpack_backup, write_backup
 from parallax.corpus import Corpus
 from parallax.generate import generate
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
@@ -30,10 +31,6 @@ log = logging.getLogger(__name__)
 
 class Question(BaseModel):
     question: str
-
-
-class Backup(BaseModel):
-    path: Path
 
 
 def create_app() -> FastAPI:
@@ -158,30 +155,30 @@ def create_app() -> FastAPI:
         await asyncio.gather(*(storage.drop() for storage in storages()))
         corpus.clear()
 
-    @app.post("/backup", status_code=201)
-    async def backup(body: Backup) -> dict[str, str]:
-        folder = body.path.resolve()
-        if any(folder.is_relative_to(Path(root).resolve()) for root in (corpus.root, rag.working_dir)):
-            raise HTTPException(400, "backup path is inside the corpus or the index")
+    @app.post("/backup")
+    async def backup() -> StreamingResponse:
         if (await metrics())["ingesting"] > 0:
             raise HTTPException(409, "ingest in progress")
         await asyncio.gather(*(storage.index_done_callback() for storage in storages()))
-        # Runs on the event loop on purpose: no ingest can start halfway through.
+        file = tempfile.TemporaryFile(dir=corpus.root.parent)
         try:
-            return {"file": str(write_backup(folder, corpus.root, Path(rag.working_dir)))}
+            write_backup(file, corpus.root, Path(rag.working_dir))
         except OSError as error:
+            file.close()
             raise HTTPException(500, f"backup failed: {error}") from None
+        size = file.tell()
+        file.seek(0)
+        headers = {"Content-Disposition": f'attachment; filename="{backup_name()}"', "Content-Length": str(size)}
+        return StreamingResponse(read_chunks(file), media_type="application/x-tar", headers=headers)
 
     @app.post("/restore", status_code=204)
-    async def restore(body: Backup) -> None:
+    async def restore(file: UploadFile) -> None:
         nonlocal rag
         if any((await metrics()).values()):
             raise HTTPException(409, "index is not empty, call /clear first")
-        if not body.path.is_file():
-            raise HTTPException(404, "backup file not found")
         with tempfile.TemporaryDirectory(dir=corpus.root.parent) as folder:
             try:
-                unpack_backup(body.path, Path(folder))
+                unpack_backup(file.file, Path(folder))
             except ValueError as error:
                 raise HTTPException(400, f"invalid backup: {error}") from None
             await rag.finalize_storages()
