@@ -152,7 +152,7 @@ paths:
   /metrics:
     get:
       summary: Metrics
-      description: Count PDFs by state. `searchable` have finished, `failed` have failed and `ingesting` are queued or running.
+      description: Count PDFs by state. `searchable` have finished, `failed` have failed and `ingesting` are queued, running or having their split entities merged. Counts only move to `searchable` or `failed` once that merge is done.
       operationId: metrics_metrics_get
       responses:
         '200':

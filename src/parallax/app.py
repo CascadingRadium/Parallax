@@ -21,6 +21,7 @@ from lightrag.utils import EmbeddingFunc
 from pydantic import BaseModel, PositiveInt
 
 from parallax.backup import CORPUS_DIR, INDEX_DIR, backup_name, read_chunks, unpack_backup, write_backup
+from parallax.cleanup import merge_split_entities
 from parallax.corpus import Corpus
 from parallax.generate import generate
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
@@ -39,6 +40,7 @@ def create_app() -> FastAPI:
     endpoints = [os.environ[var] for var in ("LLM_ENDPOINT", "DOCLING_ENDPOINT", "ENCODER_ENDPOINT")]
     corpus = Corpus(os.environ["INPUT_DIR"])
     pending = asyncio.Event()
+    settled = asyncio.Event()
     llm_model, encoder_model = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"]
     encoder_dim, encoder_max_tokens =int(os.environ["ENCODER_DIM"]), int(os.environ["ENCODER_MAX_TOKENS"])
     llm = partial(
@@ -90,8 +92,11 @@ def create_app() -> FastAPI:
             while True:
                 try:
                     await rag.apipeline_process_enqueue_documents()
+                    await merge_split_entities(rag)
                 except Exception:
                     log.exception("ingest failed")
+                if not pending.is_set():
+                    settled.set()
                 await pending.wait()
                 pending.clear()
 
@@ -147,6 +152,7 @@ def create_app() -> FastAPI:
             options["fixed_token"]["chunk_token_size"] = encoder_max_tokens
             text = CHUNK_SEPARATOR.join(chunk_text(row) for row in rows)
             await rag.apipeline_enqueue_documents(text, file_paths=[file.filename], chunk_options=options)
+        settled.clear()
         pending.set()
 
     @app.post("/clear", status_code=204)
@@ -194,6 +200,8 @@ def create_app() -> FastAPI:
     @app.get("/metrics")
     async def metrics() -> dict[str, int]:
         counts = await rag.doc_status.get_status_counts()
+        if not settled.is_set():
+            return {"searchable": 0, "failed": 0, "ingesting": max(sum(counts.values()), 1)}
         searchable, failed = counts.get("processed", 0), counts.get("failed", 0)
         return {"searchable": searchable, "failed": failed, "ingesting": sum(counts.values()) - searchable - failed}
 
