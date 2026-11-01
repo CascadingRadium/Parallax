@@ -10,6 +10,7 @@ entity_types_guidance: |
   - Write all names in lowercase and singular.
   - Copy numbers, units and dates as written.
   - Link two entities only when the input text states a fact about that pair. Never link items only because they appear in the same list.
+  - If the input text only lists names, write one entity row per name and no relation rows. A list states no fact about its items.
   - For a table, write one entity per row item with that row's values in its description. Never write one row per cell.
   - A relation row links exactly two entities.
 
@@ -65,4 +66,16 @@ entity_extraction_examples:
     relation{tuple_delimiter}clinic{tuple_delimiter}pharmacist{tuple_delimiter}has role{tuple_delimiter}The clinic has the pharmacist role.
     relation{tuple_delimiter}clinic{tuple_delimiter}receptionist{tuple_delimiter}has role{tuple_delimiter}The clinic has the receptionist role.
     relation{tuple_delimiter}nurse{tuple_delimiter}vital sign{tuple_delimiter}checks{tuple_delimiter}The nurse checks vital signs.
+    {completion_delimiter}
+  - |
+    Example 4, bare list (illustrative content only, never reuse these names):
+
+    Input text:
+    Oslo Bergen Tromso Stavanger
+
+    Output:
+    entity{tuple_delimiter}oslo{tuple_delimiter}other{tuple_delimiter}Oslo is a name listed in the input.
+    entity{tuple_delimiter}bergen{tuple_delimiter}other{tuple_delimiter}Bergen is a name listed in the input.
+    entity{tuple_delimiter}tromso{tuple_delimiter}other{tuple_delimiter}Tromso is a name listed in the input.
+    entity{tuple_delimiter}stavanger{tuple_delimiter}other{tuple_delimiter}Stavanger is a name listed in the input.
     {completion_delimiter}
