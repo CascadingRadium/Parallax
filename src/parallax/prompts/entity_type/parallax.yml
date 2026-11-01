@@ -21,20 +21,23 @@ entity_extraction_examples:
     Example 1, prose (illustrative content only, never reuse these names):
 
     Input text:
-    Dr. Mira Okonkwo directs the Harbor Tide Institute in Port Alder. In 2019 the Institute launched the KelpWatch survey, in which volunteer divers measure kelp cover.
+    Dr. Mira Okonkwo founded and directs the Harbor Tide Institute (HTI) in Port Alder. In 2019 she launched the KelpWatch survey with Friends of the Reef, in which volunteer divers measure kelp cover. HTI reported that kelp cover fell from 62% to 48%. It may not fund the survey after 2025 unless a $1.2 million grant is renewed. They later changed the schedule.
 
     Output:
-    entity{tuple_delimiter}mira okonkwo{tuple_delimiter}other{tuple_delimiter}mira okonkwo is the director of the harbor tide institute.
-    entity{tuple_delimiter}harbor tide institute{tuple_delimiter}other{tuple_delimiter}the harbor tide institute is based in port alder and launched the kelpwatch survey in 2019.
+    entity{tuple_delimiter}mira okonkwo{tuple_delimiter}other{tuple_delimiter}mira okonkwo is the founder and director of the harbor tide institute and launched the kelpwatch survey in 2019.
+    entity{tuple_delimiter}harbor tide institute{tuple_delimiter}other{tuple_delimiter}the harbor tide institute is based in port alder and may not fund the kelpwatch survey after 2025 unless a $1.2 million grant is renewed.
     entity{tuple_delimiter}port alder{tuple_delimiter}other{tuple_delimiter}port alder is where the harbor tide institute is based.
     entity{tuple_delimiter}kelpwatch survey{tuple_delimiter}other{tuple_delimiter}the kelpwatch survey, launched in 2019, measures kelp cover.
-    entity{tuple_delimiter}volunteer diver{tuple_delimiter}other{tuple_delimiter}a volunteer diver carries out the kelpwatch survey.
-    entity{tuple_delimiter}kelp cover{tuple_delimiter}other{tuple_delimiter}kelp cover is measured by the kelpwatch survey.
-    relation{tuple_delimiter}mira okonkwo{tuple_delimiter}harbor tide institute{tuple_delimiter}leads{tuple_delimiter}mira okonkwo directs the harbor tide institute.
-    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}port alder{tuple_delimiter}located in{tuple_delimiter}the harbor tide institute is in port alder.
-    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}kelpwatch survey{tuple_delimiter}launched{tuple_delimiter}the harbor tide institute launched the kelpwatch survey in 2019.
-    relation{tuple_delimiter}volunteer diver{tuple_delimiter}kelpwatch survey{tuple_delimiter}carries out{tuple_delimiter}a volunteer diver carries out the kelpwatch survey.
-    relation{tuple_delimiter}kelpwatch survey{tuple_delimiter}kelp cover{tuple_delimiter}measures{tuple_delimiter}the kelpwatch survey measures kelp cover.
+    entity{tuple_delimiter}friends of the reef{tuple_delimiter}other{tuple_delimiter}friends of the reef helped launch the kelpwatch survey in 2019.
+    entity{tuple_delimiter}volunteer diver{tuple_delimiter}other{tuple_delimiter}a volunteer diver measures kelp cover in the kelpwatch survey.
+    entity{tuple_delimiter}kelp cover{tuple_delimiter}other{tuple_delimiter}kelp cover fell from 62% to 48%.
+    relation{tuple_delimiter}mira okonkwo{tuple_delimiter}harbor tide institute{tuple_delimiter}founded, directs{tuple_delimiter}mira okonkwo founded and directs the harbor tide institute.
+    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}port alder{tuple_delimiter}is located in{tuple_delimiter}the harbor tide institute is in port alder.
+    relation{tuple_delimiter}mira okonkwo{tuple_delimiter}kelpwatch survey{tuple_delimiter}launched{tuple_delimiter}mira okonkwo launched the kelpwatch survey in 2019.
+    relation{tuple_delimiter}friends of the reef{tuple_delimiter}kelpwatch survey{tuple_delimiter}helped launch{tuple_delimiter}friends of the reef helped launch the kelpwatch survey in 2019.
+    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}kelpwatch survey{tuple_delimiter}may not fund{tuple_delimiter}the harbor tide institute may not fund the kelpwatch survey after 2025 unless a $1.2 million grant is renewed.
+    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}kelp cover{tuple_delimiter}reported decline of{tuple_delimiter}the harbor tide institute reported that kelp cover fell from 62% to 48%.
+    relation{tuple_delimiter}volunteer diver{tuple_delimiter}kelp cover{tuple_delimiter}measures{tuple_delimiter}a volunteer diver measures kelp cover in the kelpwatch survey.
     {completion_delimiter}
   - |
     Example 2, table (illustrative content only, never reuse these names):
