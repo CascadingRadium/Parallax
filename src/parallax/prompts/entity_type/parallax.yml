@@ -1,43 +1,37 @@
 entity_types_guidance: |
   Set every entity_type to `other`.
 
-  Extraction rules (these override the instructions above):
-
-  - Write only rows. Never explain or reason.
-  - Never write headers, notes, markdown or blank rows.
-  - Never repeat a row.
-  - Write everything in lower case english alphabet, numbers and special characters only.
-  - Do not write any word that is plural, unless it is part of a name.
-  - Copy numbers, units and dates exactly from the input text into the descriptions. Do not round, convert or calculate them.
-  - Name each entity with the shortest name that is still complete, and prefer a full name over a short form.
-  - Never start an entity name with "the", "a" or "an".
-  - Replace every pronoun with the entity it refers to. If unclear, skip that fact.
-  - Keep words that express negation, condition, time or uncertainty.
-  - Put all facts about a pair of entities in one relationship row.
-  - Write relationship keywords as short, specific verb phrases. Never use vague phrases such as "related to".
+  Rules (these override the instructions above):
+  - Write only complete rows with every field filled. Never explain, review or reason.
+  - Write each row once. When every fact is written, stop.
+  - Write at most 40 rows, most important facts first.
+  - In a follow-up response, write only facts not yet written, at most 10 rows. If nothing is missing, write only the completion signal.
+  - Use only facts stated in the input text.
+  - Write all names in lowercase and singular.
+  - Copy numbers, units and dates as written.
+  - Link two entities only when the input text states a fact about that pair. Never link items only because they appear in the same list.
+  - For a table, write one entity per row item with that row's values in its description. Never write one row per cell.
+  - A relation row links exactly two entities.
 
 entity_extraction_examples:
   - |
     Example 1, prose (illustrative content only, never reuse these names):
 
     Input text:
-    Dr. Mira Okonkwo founded and directs the Harbor Tide Institute (HTI) in Port Alder. In 2019 she launched the KelpWatch survey with Friends of the Reef, in which volunteer divers measure kelp cover. HTI reported that kelp cover fell from 62% to 48%. It may not fund the survey after 2025 unless a $1.2 million grant is renewed. They later changed the schedule.
+    Dr. Mira Okonkwo directs the Harbor Tide Institute in Port Alder. In 2019 the Institute launched the KelpWatch survey, in which volunteer divers measure kelp cover.
 
     Output:
-    entity{tuple_delimiter}mira okonkwo{tuple_delimiter}other{tuple_delimiter}mira okonkwo is the founder and director of the harbor tide institute and launched the kelpwatch survey in 2019.
-    entity{tuple_delimiter}harbor tide institute{tuple_delimiter}other{tuple_delimiter}the harbor tide institute is based in port alder and may not fund the kelpwatch survey after 2025 unless a $1.2 million grant is renewed.
-    entity{tuple_delimiter}port alder{tuple_delimiter}other{tuple_delimiter}port alder is where the harbor tide institute is based.
-    entity{tuple_delimiter}kelpwatch survey{tuple_delimiter}other{tuple_delimiter}the kelpwatch survey, launched in 2019, measures kelp cover.
-    entity{tuple_delimiter}friends of the reef{tuple_delimiter}other{tuple_delimiter}friends of the reef helped launch the kelpwatch survey in 2019.
-    entity{tuple_delimiter}volunteer diver{tuple_delimiter}other{tuple_delimiter}a volunteer diver measures kelp cover in the kelpwatch survey.
-    entity{tuple_delimiter}kelp cover{tuple_delimiter}other{tuple_delimiter}kelp cover fell from 62% to 48%.
-    relation{tuple_delimiter}mira okonkwo{tuple_delimiter}harbor tide institute{tuple_delimiter}founded, directs{tuple_delimiter}mira okonkwo founded and directs the harbor tide institute.
-    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}port alder{tuple_delimiter}is located in{tuple_delimiter}the harbor tide institute is in port alder.
-    relation{tuple_delimiter}mira okonkwo{tuple_delimiter}kelpwatch survey{tuple_delimiter}launched{tuple_delimiter}mira okonkwo launched the kelpwatch survey in 2019.
-    relation{tuple_delimiter}friends of the reef{tuple_delimiter}kelpwatch survey{tuple_delimiter}helped launch{tuple_delimiter}friends of the reef helped launch the kelpwatch survey in 2019.
-    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}kelpwatch survey{tuple_delimiter}may not fund{tuple_delimiter}the harbor tide institute may not fund the kelpwatch survey after 2025 unless a $1.2 million grant is renewed.
-    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}kelp cover{tuple_delimiter}reported decline of{tuple_delimiter}the harbor tide institute reported that kelp cover fell from 62% to 48%.
-    relation{tuple_delimiter}volunteer diver{tuple_delimiter}kelp cover{tuple_delimiter}measures{tuple_delimiter}a volunteer diver measures kelp cover in the kelpwatch survey.
+    entity{tuple_delimiter}mira okonkwo{tuple_delimiter}other{tuple_delimiter}Mira Okonkwo is the director of the Harbor Tide Institute.
+    entity{tuple_delimiter}harbor tide institute{tuple_delimiter}other{tuple_delimiter}The Harbor Tide Institute is based in Port Alder and launched the KelpWatch survey in 2019.
+    entity{tuple_delimiter}port alder{tuple_delimiter}other{tuple_delimiter}Port Alder is where the Harbor Tide Institute is based.
+    entity{tuple_delimiter}kelpwatch survey{tuple_delimiter}other{tuple_delimiter}The KelpWatch survey, launched in 2019, measures kelp cover.
+    entity{tuple_delimiter}volunteer diver{tuple_delimiter}other{tuple_delimiter}Volunteer divers carry out the KelpWatch survey.
+    entity{tuple_delimiter}kelp cover{tuple_delimiter}other{tuple_delimiter}Kelp cover is measured by the KelpWatch survey.
+    relation{tuple_delimiter}mira okonkwo{tuple_delimiter}harbor tide institute{tuple_delimiter}leads{tuple_delimiter}Mira Okonkwo directs the Harbor Tide Institute.
+    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}port alder{tuple_delimiter}located in{tuple_delimiter}The Harbor Tide Institute is in Port Alder.
+    relation{tuple_delimiter}harbor tide institute{tuple_delimiter}kelpwatch survey{tuple_delimiter}launched{tuple_delimiter}The Harbor Tide Institute launched the KelpWatch survey in 2019.
+    relation{tuple_delimiter}volunteer diver{tuple_delimiter}kelpwatch survey{tuple_delimiter}carries out{tuple_delimiter}Volunteer divers carry out the KelpWatch survey.
+    relation{tuple_delimiter}kelpwatch survey{tuple_delimiter}kelp cover{tuple_delimiter}measures{tuple_delimiter}The KelpWatch survey measures kelp cover.
     {completion_delimiter}
   - |
     Example 2, table (illustrative content only, never reuse these names):
@@ -47,12 +41,28 @@ entity_extraction_examples:
     <table id="tb-1a2b3c-0001" format="json">[["Shift", "Loaves per hour"], ["Early", "420"], ["Late", "385"]]</table>
 
     Output:
-    entity{tuple_delimiter}bakery output by shift{tuple_delimiter}other{tuple_delimiter}table 2 compares the loaf per hour of the early shift and the late shift.
-    entity{tuple_delimiter}early shift{tuple_delimiter}other{tuple_delimiter}the early shift produces 420 loaf per hour.
-    entity{tuple_delimiter}late shift{tuple_delimiter}other{tuple_delimiter}the late shift produces 385 loaf per hour.
-    entity{tuple_delimiter}loaf per hour{tuple_delimiter}other{tuple_delimiter}loaf per hour is the output rate reported in table 2.
-    relation{tuple_delimiter}bakery output by shift{tuple_delimiter}early shift{tuple_delimiter}reports{tuple_delimiter}table 2 reports the output of the early shift.
-    relation{tuple_delimiter}bakery output by shift{tuple_delimiter}late shift{tuple_delimiter}reports{tuple_delimiter}table 2 reports the output of the late shift.
-    relation{tuple_delimiter}early shift{tuple_delimiter}loaf per hour{tuple_delimiter}produces{tuple_delimiter}the early shift produces 420 loaf per hour.
-    relation{tuple_delimiter}late shift{tuple_delimiter}loaf per hour{tuple_delimiter}produces{tuple_delimiter}the late shift produces 385 loaf per hour.
+    entity{tuple_delimiter}bakery output by shift{tuple_delimiter}other{tuple_delimiter}Table 2 compares loaves per hour for the early and late shifts.
+    entity{tuple_delimiter}early shift{tuple_delimiter}other{tuple_delimiter}The early shift produces 420 loaves per hour.
+    entity{tuple_delimiter}late shift{tuple_delimiter}other{tuple_delimiter}The late shift produces 385 loaves per hour.
+    entity{tuple_delimiter}loaves per hour{tuple_delimiter}other{tuple_delimiter}Loaves per hour is the output rate reported in Table 2.
+    relation{tuple_delimiter}bakery output by shift{tuple_delimiter}early shift{tuple_delimiter}reports{tuple_delimiter}Table 2 reports the output of the early shift.
+    relation{tuple_delimiter}bakery output by shift{tuple_delimiter}late shift{tuple_delimiter}reports{tuple_delimiter}Table 2 reports the output of the late shift.
+    relation{tuple_delimiter}bakery output by shift{tuple_delimiter}loaves per hour{tuple_delimiter}measures{tuple_delimiter}Table 2 reports loaves per hour for each shift.
+    {completion_delimiter}
+  - |
+    Example 3, list (illustrative content only, never reuse these names):
+
+    Input text:
+    The clinic has three roles: nurse, pharmacist and receptionist. The nurse checks vital signs.
+
+    Output:
+    entity{tuple_delimiter}clinic{tuple_delimiter}other{tuple_delimiter}The clinic has three roles: nurse, pharmacist and receptionist.
+    entity{tuple_delimiter}nurse{tuple_delimiter}other{tuple_delimiter}The nurse is a role at the clinic and checks vital signs.
+    entity{tuple_delimiter}pharmacist{tuple_delimiter}other{tuple_delimiter}The pharmacist is a role at the clinic.
+    entity{tuple_delimiter}receptionist{tuple_delimiter}other{tuple_delimiter}The receptionist is a role at the clinic.
+    entity{tuple_delimiter}vital sign{tuple_delimiter}other{tuple_delimiter}Vital signs are checked by the nurse.
+    relation{tuple_delimiter}clinic{tuple_delimiter}nurse{tuple_delimiter}has role{tuple_delimiter}The clinic has the nurse role.
+    relation{tuple_delimiter}clinic{tuple_delimiter}pharmacist{tuple_delimiter}has role{tuple_delimiter}The clinic has the pharmacist role.
+    relation{tuple_delimiter}clinic{tuple_delimiter}receptionist{tuple_delimiter}has role{tuple_delimiter}The clinic has the receptionist role.
+    relation{tuple_delimiter}nurse{tuple_delimiter}vital sign{tuple_delimiter}checks{tuple_delimiter}The nurse checks vital signs.
     {completion_delimiter}
