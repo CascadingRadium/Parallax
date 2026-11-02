@@ -11,6 +11,7 @@ entity_types_guidance: |
   - Copy numbers, units and dates as written.
   - Link two entities only when the input text states a fact about that pair. Never link items only because they appear in the same list.
   - If the input text only lists names, write one entity row per name and no relation rows. A list states no fact about its items.
+  - If the input text lists synonyms or alternative names, spellings, synonyms, keywords or search terms for one thing, write one entity row for that thing and put the terms in its description. Never write a row per term and never link terms to each other.
   - For a table, write one entity per row item with that row's values in its description. Never write one row per cell.
   - A relation row links exactly two entities.
   - If the input text is code in any programming, scripting or query language, such as SQL, write only the completion signal.
@@ -82,7 +83,16 @@ entity_extraction_examples:
     entity{tuple_delimiter}stavanger{tuple_delimiter}other{tuple_delimiter}Stavanger is a name listed in the input.
     {completion_delimiter}
   - |
-    Example 5, code (illustrative content only, never reuse these names):
+    Example 5, synonym list (illustrative content only, never reuse these names):
+
+    Input text:
+    Search terms for the Velto kettle: velto, velto kettle, electric kettle, water boiler, tea kettle, hot water jug, kettle
+
+    Output:
+    entity{tuple_delimiter}velto kettle{tuple_delimiter}other{tuple_delimiter}The Velto kettle has the search terms velto, velto kettle, electric kettle, water boiler, tea kettle, hot water jug and kettle.
+    {completion_delimiter}
+  - |
+    Example 6, code (illustrative content only, never reuse these names):
 
     Input text:
     for i in range(n): total += values[i]
@@ -90,7 +100,7 @@ entity_extraction_examples:
     Output:
     {completion_delimiter}
   - |
-    Example 6, illegible words (illustrative content only, never reuse these names):
+    Example 7, illegible words (illustrative content only, never reuse these names):
 
     Input text:
     The Lumen ferry xq7~ vrn sails from Alda to Brin. kJ3# Tick ets cost 12 euros.
