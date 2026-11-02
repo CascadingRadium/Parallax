@@ -33,8 +33,7 @@ log = logging.getLogger(__name__)
 class Question(BaseModel):
     question: str
     mode: Literal["mix", "naive", "hybrid"] = "mix"
-    chunk_top_k: PositiveInt | None = None
-    graph_top_k: PositiveInt | None = None
+    top_k: PositiveInt | None = None
 
 
 def create_app() -> FastAPI:
@@ -208,11 +207,11 @@ def create_app() -> FastAPI:
 
     @app.post("/retrieve")
     async def search(body: Question) -> dict:
-        return await retrieve(body.question, rag, corpus, body.mode, body.chunk_top_k, body.graph_top_k)
+        return await retrieve(body.question, rag, corpus, body.mode, body.top_k, body.graph_top_k)
 
     @app.post("/chat")
     async def chat(body: Question) -> dict:
-        retrieval = await retrieve(body.question, rag, corpus, body.mode, body.chunk_top_k, body.graph_top_k)
+        retrieval = await retrieve(body.question, rag, corpus, body.mode, body.top_k, body.graph_top_k)
         return await generate(body.question, retrieval, llm)
 
     return app
