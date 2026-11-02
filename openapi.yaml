@@ -205,18 +205,12 @@ components:
           - hybrid
           default: mix
           title: Mode
-        chunk_top_k:
+        top_k:
           anyOf:
           - type: integer
             minimum: 1
           - type: 'null'
-          title: Chunk Top K
-        graph_top_k:
-          anyOf:
-          - type: integer
-            minimum: 1
-          - type: 'null'
-          title: Graph Top K
+          title: Top K
       type: object
       required:
       - question
