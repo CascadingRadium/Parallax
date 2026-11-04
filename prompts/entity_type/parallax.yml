@@ -6,6 +6,7 @@ entity_types_guidance: |
   - Write each row once. When every fact is written, stop.
   - Write at most 40 rows, most important facts first.
   - A follow-up response covers only facts the first response missed. If it missed nothing, write only the completion signal.
+  - In a follow-up response never add list items, labels, authors or numbers. If the first response already covered a list or figure as a whole, write only the completion signal.
   - Use only facts stated in the input text.
   - Write all names in lowercase and singular.
   - Copy numbers, units and dates as written.
@@ -16,6 +17,12 @@ entity_types_guidance: |
   - A relation row links exactly two entities.
   - If the input text is code in any programming, scripting or query language, such as SQL, write only the completion signal.
   - Ignore illegible words completely.
+  - Write each description as one short sentence. Never repeat a clause, phrase or row. If you notice you are repeating, write the completion signal.
+  - Write one entity per person, role, organisation or thing. Never merge two of them into one entity.
+  - Never write an entity for a bare number, code, phone number, postcode or page number. Put it in the description of what it belongs to.
+  - If the input text is mostly a long list of labels or items, such as the labels of a figure, chart, diagram or map, write one entity for the whole figure or list with the items in its description. Never write a row per label or item.
+  - If the input text is a list of citations, write one entity for the whole list, named `references` and the numbers of its first and last citation, with the first authors, years and short titles in its description, and no other rows.
+  - Never write a relation that only says items are listed, grouped, compared, associated or related together.
 
 entity_extraction_examples:
   - |
@@ -112,4 +119,54 @@ entity_extraction_examples:
     entity{tuple_delimiter}ticket{tuple_delimiter}other{tuple_delimiter}Tickets cost 12 euros.
     relation{tuple_delimiter}lumen ferry{tuple_delimiter}alda{tuple_delimiter}sails from{tuple_delimiter}The Lumen ferry sails from Alda.
     relation{tuple_delimiter}lumen ferry{tuple_delimiter}brin{tuple_delimiter}sails to{tuple_delimiter}The Lumen ferry sails to Brin.
+    {completion_delimiter}
+  - |
+    Example 8, labelled figure with noisy text (illustrative content only, never reuse these names):
+
+    Input text:
+    Mast Boom xq~ Keel Rudder Jib Mainsail Hull Deck Cleat Halyard
+    Sheet Tiller Bow Stern Bilge Fender Winch Shroud Stay Batten Cuddy Transom
+    The image shows a labelled side view of a sailboat. Labels name the mast, boom, keel, rudder, jib, mainsail, hull, deck, cleat, halyard, sheet, tiller, bow, stern, bilge, fender, winch, shroud, stay, batten, cuddy and transom.
+
+    Output:
+    entity{tuple_delimiter}sailboat diagram{tuple_delimiter}other{tuple_delimiter}The figure is a labelled side view of a sailboat naming the mast, boom, keel, rudder, jib, mainsail, hull, deck, cleat, halyard, sheet, tiller, bow, stern, bilge, fender, winch, shroud, stay, batten, cuddy and transom.
+    entity{tuple_delimiter}sailboat{tuple_delimiter}other{tuple_delimiter}The sailboat is shown from the side with its parts labelled.
+    relation{tuple_delimiter}sailboat diagram{tuple_delimiter}sailboat{tuple_delimiter}depicts{tuple_delimiter}The figure depicts a sailboat and names its parts.
+    {completion_delimiter}
+  - |
+    Example 9, citations (illustrative content only, never reuse these names):
+
+    Input text:
+    [4] Ana Roe and Lin Tse. 2018. Tides in small harbours. Marine Notes 4, 11-19.
+    [5] Omar Vale. 2020. Kelp growth rates. Ocean Letters 9, 2-8.
+    [6] Ines Duarte, Paul Ko and Sam Ito. 2021. Diver safety at depth. Journal of Diving 12, 40-52.
+    [7] Rui Mata. 2017. Salt and shells. Coast Review 3, 5-9.
+    [8] Eva Lund and Jo Baek. 2019. Reef maps. Ocean Letters 8, 70-81.
+
+    Output:
+    entity{tuple_delimiter}references 4 to 8{tuple_delimiter}other{tuple_delimiter}References 4 to 8 list papers on the sea: Roe and Tse 2018 on tides in small harbours, Vale 2020 on kelp growth rates, Duarte, Ko and Ito 2021 on diver safety at depth, Mata 2017 on salt and shells, and Lund and Baek 2019 on reef maps.
+    {completion_delimiter}
+  - |
+    Example 10, contact details (illustrative content only, never reuse these names):
+
+    Input text:
+    Harbor Museum Quay 4 / NO-5001 Alda / +00 11 22 33 44 / 11 22 33 55 / harbormuseum.example/
+
+    Output:
+    entity{tuple_delimiter}harbor museum{tuple_delimiter}other{tuple_delimiter}The Harbor Museum is at Quay 4, NO-5001 Alda, with phone numbers +00 11 22 33 44 and 11 22 33 55 and the website harbormuseum.example.
+    {completion_delimiter}
+  - |
+    Example 11, two roles in one sentence (illustrative content only, never reuse these names):
+
+    Input text:
+    The director and the treasurer, who is a board member, are invited to every meeting of the panel. The director leaves the room when the panel votes on the director's pay. Neither sets their own pay.
+
+    Output:
+    entity{tuple_delimiter}director{tuple_delimiter}other{tuple_delimiter}The director is invited to every panel meeting and leaves the room when the panel votes on the director's pay.
+    entity{tuple_delimiter}treasurer{tuple_delimiter}other{tuple_delimiter}The treasurer is a board member and is invited to every panel meeting.
+    entity{tuple_delimiter}panel{tuple_delimiter}other{tuple_delimiter}The panel holds meetings and votes on the director's pay.
+    entity{tuple_delimiter}board{tuple_delimiter}other{tuple_delimiter}The treasurer is a member of the board.
+    relation{tuple_delimiter}director{tuple_delimiter}panel{tuple_delimiter}invited to{tuple_delimiter}The director is invited to every meeting of the panel.
+    relation{tuple_delimiter}treasurer{tuple_delimiter}panel{tuple_delimiter}invited to{tuple_delimiter}The treasurer is invited to every meeting of the panel.
+    relation{tuple_delimiter}treasurer{tuple_delimiter}board{tuple_delimiter}member of{tuple_delimiter}The treasurer is a board member.
     {completion_delimiter}
