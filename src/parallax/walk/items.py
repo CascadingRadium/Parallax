@@ -47,7 +47,7 @@ class Relation(Item):
             object.__setattr__(self, "tgt", tgt)
 
     def text(self, data: dict) -> str:
-        return f"{self.src} -> {self.tgt} ({data.get('keywords') or ''}): {describe(data.get('description') or '')}"
+        return f"{self.src} -- {self.tgt} ({data.get('keywords') or ''}): {describe(data.get('description') or '')}"
 
     def as_list(self) -> list[str]:
         return ["relation", self.src, self.tgt]
