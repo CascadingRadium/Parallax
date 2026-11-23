@@ -47,6 +47,7 @@ services:
       WALK_THRESHOLD: "0.5"
       WALK_WIDTH: "3"
       WALK_DEPTH: "2"
+      GRAPH_REFRESH_SECONDS: "10"
     depends_on:
       llm-ready:
         condition: service_completed_successfully
