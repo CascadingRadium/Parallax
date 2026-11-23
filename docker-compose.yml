@@ -43,6 +43,9 @@ services:
       DOCLING_OCR_LANG: en
       CROSS_ENCODER_ENDPOINT: http://cross-encoder:8004
       CROSS_ENCODER_MAX_CHARS: "1500"
+      # logit or probability: what the server's relevance_score is. probability is the safe guess while unknown, since
+      # the judge rejects a logit outside [0, 1]; logits mistaken for probabilities would pass silently.
+      CROSS_ENCODER_SCORES: probability
       WALK_THRESHOLD: "0.5"
       WALK_WIDTH: "3"
       WALK_DEPTH: "2"
