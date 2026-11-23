@@ -1,11 +1,28 @@
+x-models:
+  llm: &llm-model cyankiwi/Qwen3.5-4B-AWQ-4bit
+  encoder: &encoder-model Qwen/Qwen3-Embedding-0.6B
+  cross-encoder: &cross-encoder-model cross-encoder/ms-marco-MiniLM-L-6-v2
+
+x-volume: &root-volume
+  - parallax-root:/opt/parallax
+
+x-infinity: &infinity
+  image: ghcr.io/michaelfeil/infinity_v3:nvidia-3.0.0
+  volumes: *root-volume
+  gpus: all
+  restart: unless-stopped
+
+x-ready: &ready
+  image: curlimages/curl:8.10.1
+  restart: "no"
+
 services:
   parallax:
     build: .
     image: parallax:latest
     ports:
       - "8000:8000"
-    volumes:
-      - parallax-root:/opt/parallax
+    volumes: *root-volume
     environment:
       PROMPT_DIR: /opt/prompts
       NLTK_DATA: /opt/wordnet
@@ -14,8 +31,9 @@ services:
       LLM_ENDPOINT: http://llm:8001
       DOCLING_ENDPOINT: http://docling:8002
       ENCODER_ENDPOINT: http://encoder:8003
-      LLM_MODEL: cyankiwi/Qwen3.5-4B-AWQ-4bit
-      ENCODER_MODEL: Qwen/Qwen3-Embedding-0.6B
+      LLM_MODEL: *llm-model
+      ENCODER_MODEL: *encoder-model
+      CROSS_ENCODER_MODEL: *cross-encoder-model
       ENCODER_DIM: "1024"
       ENCODER_MAX_TOKENS: "32768"
       MAX_ASYNC: "32"
@@ -23,13 +41,20 @@ services:
       DOCLING_DO_OCR: "true"
       DOCLING_OCR_PRESET: rapidocr
       DOCLING_OCR_LANG: en
+      CROSS_ENCODER_ENDPOINT: http://cross-encoder:8004
+      CROSS_ENCODER_MAX_CHARS: "1500"
+      WALK_THRESHOLD: "0.5"
+      WALK_WIDTH: "3"
+      WALK_DEPTH: "2"
     depends_on:
-      llm:
-        condition: service_healthy
-      docling:
-        condition: service_healthy
-      encoder:
-        condition: service_started
+      llm-ready:
+        condition: service_completed_successfully
+      docling-ready:
+        condition: service_completed_successfully
+      encoder-ready:
+        condition: service_completed_successfully
+      cross-encoder-ready:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
@@ -41,7 +66,7 @@ services:
   llm:
     image: vllm/vllm-openai:v0.32.0
     command:
-      - cyankiwi/Qwen3.5-4B-AWQ-4bit
+      - *llm-model
       - --port=8001
       - --gpu-memory-utilization=0.60
       - --max-model-len=32768
@@ -50,49 +75,69 @@ services:
     environment:
       HF_HOME: /opt/parallax/models
       VLLM_CACHE_ROOT: /opt/parallax/vllm-cache
-    volumes:
-      - parallax-root:/opt/parallax
+    volumes: *root-volume
     ipc: host
     gpus: all
     restart: unless-stopped
-    healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8001/health" ]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 30m
+
+  llm-ready:
+    <<: *ready
+    entrypoint: [ "sh", "-c", "until curl -sf http://llm:8001/health; do sleep 5; done" ]
+    depends_on:
+      - llm
 
   docling:
-    image: ghcr.io/docling-project/docling-serve-cu130:v1.38.2
+    image: ghcr.io/docling-project/docling-serve-cpu:v1.38.2
     environment:
       UVICORN_PORT: "8002"
-      DOCLING_DEVICE: cuda
-    gpus: all
+      DOCLING_DEVICE: cpu
     restart: unless-stopped
     depends_on:
-      llm:
-        condition: service_healthy
-    healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8002/health" ]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 10m
+      encoder-ready:
+        condition: service_completed_successfully
 
-  encoder:
-    image: ghcr.io/michaelfeil/infinity_v3:nvidia-3.0.0
+  docling-ready:
+    <<: *ready
+    entrypoint: [ "sh", "-c", "until curl -sf http://docling:8002/health; do sleep 5; done" ]
+    depends_on:
+      - docling
+
+  # GPU start order: llm, then cross-encoder, then encoder, so each sees the memory the previous one left.
+  cross-encoder:
+    <<: *infinity
     command:
-      - --port=8003
-      - --model-id=Qwen/Qwen3-Embedding-0.6B
+      - --port=8004
+      - --model-id
+      - *cross-encoder-model
       - --torch-device=cuda
       - --huggingface-hub-cache=/opt/parallax/models
-    volumes:
-      - parallax-root:/opt/parallax
-    gpus: all
-    restart: unless-stopped
     depends_on:
-      llm:
-        condition: service_healthy
+      llm-ready:
+        condition: service_completed_successfully
+
+  cross-encoder-ready:
+    <<: *ready
+    entrypoint: [ "sh", "-c", "until curl -sf http://cross-encoder:8004/health; do sleep 5; done" ]
+    depends_on:
+      - cross-encoder
+
+  encoder:
+    <<: *infinity
+    command:
+      - --port=8003
+      - --model-id
+      - *encoder-model
+      - --torch-device=cuda
+      - --huggingface-hub-cache=/opt/parallax/models
+    depends_on:
+      cross-encoder-ready:
+        condition: service_completed_successfully
+
+  encoder-ready:
+    <<: *ready
+    entrypoint: [ "sh", "-c", "until curl -sf http://encoder:8003/health; do sleep 5; done" ]
+    depends_on:
+      - encoder
 
 volumes:
   parallax-root:
