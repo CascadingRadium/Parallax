@@ -105,7 +105,3 @@ def unmerge(value: str) -> list[str]:
 
 def describe(description: str) -> str:
     return " ".join(unmerge(description))
-
-
-def extend(answer: str, addition: str) -> str:
-    return f"{answer} {addition}"
