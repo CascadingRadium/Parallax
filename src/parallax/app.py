@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 import shutil
 import tempfile
 from contextlib import asynccontextmanager
@@ -22,31 +21,31 @@ from pydantic import BaseModel, PositiveInt
 
 from parallax.backup import CORPUS_DIR, INDEX_DIR, backup_name, read_chunks, unpack_backup, write_backup
 from parallax.cleanup import merge_split_entities
+from parallax.config import config
 from parallax.corpus import Corpus
 from parallax.generate import generate
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
 from parallax.retrieve import retrieve
+from parallax.walk.graph import LiveGraph
 
 log = logging.getLogger(__name__)
 
 
 class Question(BaseModel):
     question: str
-    mode: Literal["mix", "naive", "hybrid"] = "mix"
+    mode: Literal["mix", "naive", "hybrid", "walk"] = "mix"
     top_k: PositiveInt | None = None
 
 
 def create_app() -> FastAPI:
-    endpoints = [os.environ[var] for var in ("LLM_ENDPOINT", "DOCLING_ENDPOINT", "ENCODER_ENDPOINT")]
-    corpus = Corpus(os.environ["INPUT_DIR"])
+    endpoints = [config.llm_endpoint, config.docling_endpoint, config.encoder_endpoint]
+    corpus = Corpus(config.input_dir)
     pending = asyncio.Event()
     settled = asyncio.Event()
-    llm_model, encoder_model = os.environ["LLM_MODEL"], os.environ["ENCODER_MODEL"]
-    encoder_dim, encoder_max_tokens =int(os.environ["ENCODER_DIM"]), int(os.environ["ENCODER_MAX_TOKENS"])
     llm = partial(
         openai_complete_if_cache,
-        llm_model,
-        base_url=f"{os.environ['LLM_ENDPOINT']}/v1",
+        config.llm_model,
+        base_url=f"{config.llm_endpoint}/v1",
         api_key="EMPTY",
         temperature=0,
         extra_body={"chat_template_kwargs": {"enable_thinking": False}},
@@ -54,15 +53,15 @@ def create_app() -> FastAPI:
 
     def build_rag() -> LightRAG:
         return LightRAG(
-            working_dir=os.environ["INDEX_DIR"],
-            llm_model_name=llm_model,
+            working_dir=config.index_dir,
+            llm_model_name=config.llm_model,
             addon_params={"entity_type_prompt_file": "parallax.yml"},
             llm_model_func=llm,
             embedding_func=EmbeddingFunc(
-                embedding_dim=encoder_dim,
-                max_token_size=encoder_max_tokens,
-                model_name=encoder_model,
-                func=partial(openai_embed.func, model=encoder_model, base_url=f"{os.environ['ENCODER_ENDPOINT']}/v1", api_key="EMPTY"),
+                embedding_dim=config.encoder_dim,
+                max_token_size=config.encoder_max_tokens,
+                model_name=config.encoder_model,
+                func=partial(openai_embed.func, model=config.encoder_model, base_url=f"{config.encoder_endpoint}/v1", api_key="EMPTY"),
             ),
         )
 
@@ -84,15 +83,23 @@ def create_app() -> FastAPI:
             rag.doc_status,
         ]
 
+    graph = LiveGraph(
+        lambda: rag.chunk_entity_relation_graph,
+        lambda: rag.doc_status.get_status_counts(),
+        config.graph_refresh_seconds,
+    )
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await rag.initialize_storages()
+        await graph.refresh()
 
         async def ingest_worker() -> None:
             while True:
                 try:
                     await rag.apipeline_process_enqueue_documents()
                     await merge_split_entities(rag)
+                    graph.changed()
                 except Exception:
                     log.exception("ingest failed")
                 if not pending.is_set():
@@ -101,7 +108,9 @@ def create_app() -> FastAPI:
                 pending.clear()
 
         ingesting = asyncio.create_task(ingest_worker())
+        watching = asyncio.create_task(graph.watch())
         yield
+        watching.cancel()
         ingesting.cancel()
         await rag.finalize_storages()
 
@@ -148,8 +157,9 @@ def create_app() -> FastAPI:
                 raise HTTPException(400, f"invalid layout tar: {error}") from None
             corpus.add_layout(file.filename, dump_layout(rows), images)
             corpus.add(file.filename, pdf)
-            options = resolve_chunk_options(rag.addon_params, split_by_character=CHUNK_SEPARATOR, split_by_character_only=True)
-            options["fixed_token"]["chunk_token_size"] = encoder_max_tokens
+            addon_params = rag.addon_params  # pyright: ignore[reportAttributeAccessIssue]
+            options = resolve_chunk_options(addon_params, split_by_character=CHUNK_SEPARATOR, split_by_character_only=True)
+            options["fixed_token"]["chunk_token_size"] = config.encoder_max_tokens
             text = CHUNK_SEPARATOR.join(chunk_text(row) for row in rows)
             await rag.apipeline_enqueue_documents(text, file_paths=[file.filename], chunk_options=options)
         settled.clear()
@@ -161,6 +171,7 @@ def create_app() -> FastAPI:
             raise HTTPException(409, "ingest in progress")
         await asyncio.gather(*(storage.drop() for storage in storages()))
         corpus.clear()
+        await graph.refresh()
 
     @app.post("/backup")
     async def backup() -> StreamingResponse:
@@ -196,6 +207,7 @@ def create_app() -> FastAPI:
             finally:
                 rag = build_rag()
                 await rag.initialize_storages()
+                await graph.refresh()
 
     @app.get("/metrics")
     async def metrics() -> dict[str, int]:
@@ -207,11 +219,11 @@ def create_app() -> FastAPI:
 
     @app.post("/retrieve")
     async def search(body: Question) -> dict:
-        return await retrieve(body.question, rag, corpus, body.mode, body.top_k)
+        return await retrieve(body.question, rag, corpus, graph.current, body.mode, body.top_k)
 
     @app.post("/chat")
     async def chat(body: Question) -> dict:
-        retrieval = await retrieve(body.question, rag, corpus, body.mode, body.top_k)
+        retrieval = await retrieve(body.question, rag, corpus, graph.current, body.mode, body.top_k)
         return await generate(body.question, retrieval, llm)
 
     return app
