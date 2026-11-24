@@ -5,8 +5,6 @@ from dataclasses import dataclass
 
 from lightrag.constants import GRAPH_FIELD_SEP
 
-from parallax.walk.judge import PATH_JOIN
-
 
 class Item(ABC):
     @abstractmethod
@@ -63,4 +61,4 @@ def describe(description: str) -> str:
 
 
 def extend(answer: str, addition: str) -> str:
-    return f"{answer}{PATH_JOIN}{addition}"
+    return f"{answer} {addition}"
