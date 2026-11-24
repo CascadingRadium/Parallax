@@ -56,11 +56,11 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
     seeds: list[Item] = []
     if ll_keywords:
         hits = await rag.entities_vdb.query(", ".join(ll_keywords), top_k=param.top_k)
-        seeds += [Entity(hit["entity_name"]) for hit in hits]
+        seeds += [entity for hit in hits if (entity := graph.entity(hit["entity_name"]))]
     if hl_keywords:
         hits = await rag.relationships_vdb.query(", ".join(hl_keywords), top_k=param.top_k)
-        seeds += [Relation(hit["src_id"], hit["tgt_id"]) for hit in hits]
-    seeds = [item for item in dict.fromkeys(seeds) if item in graph]
+        seeds += [relation for hit in hits if (relation := graph.relation(hit["src_id"], hit["tgt_id"]))]
+    seeds = list(dict.fromkeys(seeds))
 
     pool = ChunkPool()
     walk = BeamWalk(graph, judge, config.walk_width, config.walk_depth, config.walk_threshold)
@@ -73,11 +73,11 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
         if record is not None
     ]
     used = [beam.tip for beam in beams]
-    paths = [{"items": [item.as_list() for item in beam.path], "score": beam.score} for beam in beams]
+    paths = [{"items": [str(item) for item in beam.path], "score": beam.score} for beam in beams]
     return {
         "documents": await group_chunks(hits, rag, corpus),
         "entities": [{"entity_name": item.name} for item in used if isinstance(item, Entity)],
-        "relationships": [{"src_id": item.src, "tgt_id": item.tgt} for item in used if isinstance(item, Relation)],
+        "relationships": [{"src_id": item.src.name, "tgt_id": item.tgt.name} for item in used if isinstance(item, Relation)],
         "walk": {
             "seeds": len(seeds),
             "pool": len(pool),
