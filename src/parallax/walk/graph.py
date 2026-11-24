@@ -5,6 +5,7 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from lightrag.base import BaseGraphStorage
+from lightrag.constants import GRAPH_FIELD_SEP
 
 from parallax.walk.items import Entity, Item, Relation
 
@@ -13,38 +14,45 @@ log = logging.getLogger(__name__)
 
 class Graph:
     def __init__(self, nodes: list[dict], edges: list[dict]) -> None:
-        self.data: dict[Item, dict] = {}
-        self.relations: dict[Entity, dict[Relation, None]] = {}
+        self.entities: dict[str, Entity] = {}
+        self.relations: dict[tuple[str, str], Relation] = {}
+        self.links: dict[Entity, dict[Relation, None]] = {}
         for node in nodes:
-            entity = Entity(node["id"])
-            self.data[entity] = node
-            self.relations[entity] = {}
+            name = node["id"]
+            description = describe(node.get("description") or "")
+            chunks = unmerge(node.get("source_id") or "")
+            entity = Entity(name, description, chunks)
+            self.entities[entity.name] = entity
+            self.links[entity] = {}
         for edge in edges:
-            relation = Relation(edge["source"], edge["target"])
-            self.data[relation] = edge
-            if relation.src != relation.tgt:
-                for end in (Entity(relation.src), Entity(relation.tgt)):
-                    self.relations.setdefault(end, {})[relation] = None
+            name = edge.get("id") or ""
+            description = describe(edge.get("description") or "")
+            chunks = unmerge(edge.get("source_id") or "")
+            src, tgt = self.entities.get(edge["source"]), self.entities.get(edge["target"])
+            if src is None or tgt is None:
+                continue
+            relation = Relation(name, description, chunks, src, tgt)
+            self.relations[relation.key] = relation
+            if src != tgt:
+                self.links[src][relation] = None
+                self.links[tgt][relation] = None
 
     @classmethod
     async def from_storage(cls, graph: BaseGraphStorage) -> Graph:
         return cls(await graph.get_all_nodes(), await graph.get_all_edges())
 
-    def __contains__(self, item: Item) -> bool:
-        return item in self.data
+    def entity(self, name: str) -> Entity | None:
+        return self.entities.get(name)
 
-    def text(self, item: Item) -> str:
-        return item.text(self.data[item])
-
-    def chunks(self, item: Item) -> list[str]:
-        return item.chunks(self.data[item])
+    def relation(self, src: str, tgt: str) -> Relation | None:
+        src, tgt = sorted((src, tgt))
+        return self.relations.get((src, tgt))
 
     def neighbours(self, item: Item) -> list[Item]:
         if isinstance(item, Entity):
-            return list(self.relations.get(item, {}))
+            return list(self.links.get(item, {}))
         if isinstance(item, Relation):
-            ends = dict.fromkeys((Entity(item.src), Entity(item.tgt)))
-            return [end for end in ends if end in self.data]
+            return list(dict.fromkeys((item.src, item.tgt)))
         return []
 
 
@@ -88,3 +96,16 @@ class LiveGraph:
                 await self.tick()
             except Exception:
                 log.exception("graph refresh failed")
+
+
+def unmerge(value: str) -> list[str]:
+    parts = (part.strip() for part in value.split(GRAPH_FIELD_SEP))
+    return list(dict.fromkeys(part for part in parts if part))
+
+
+def describe(description: str) -> str:
+    return " ".join(unmerge(description))
+
+
+def extend(answer: str, addition: str) -> str:
+    return f"{answer} {addition}"
