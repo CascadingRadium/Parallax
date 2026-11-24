@@ -11,7 +11,7 @@ from parallax.walk.items import Entity, Item, Relation
 log = logging.getLogger(__name__)
 
 
-class ItemGraph:
+class Graph:
     def __init__(self, nodes: list[dict], edges: list[dict]) -> None:
         self.data: dict[Item, dict] = {}
         self.relations: dict[Entity, dict[Relation, None]] = {}
@@ -27,7 +27,7 @@ class ItemGraph:
                     self.relations.setdefault(end, {})[relation] = None
 
     @classmethod
-    async def from_storage(cls, graph: BaseGraphStorage) -> ItemGraph:
+    async def from_storage(cls, graph: BaseGraphStorage) -> Graph:
         return cls(await graph.get_all_nodes(), await graph.get_all_edges())
 
     def neighbours(self, item: Item) -> list[Item]:
@@ -49,7 +49,7 @@ class LiveGraph:
         self.source = source
         self.probe = probe
         self.interval = interval
-        self.current = ItemGraph([], [])
+        self.current = Graph([], [])
         self.generation = 0
         self.stamp: tuple | None = None
         self.lock = asyncio.Lock()
@@ -63,7 +63,7 @@ class LiveGraph:
     async def refresh(self) -> None:
         async with self.lock:
             stamp = await self.fingerprint()
-            self.current = await ItemGraph.from_storage(self.source())
+            self.current = await Graph.from_storage(self.source())
             self.stamp = stamp
 
     async def tick(self) -> bool:
