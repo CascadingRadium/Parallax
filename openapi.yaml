@@ -100,7 +100,7 @@ paths:
   /retrieve:
     post:
       summary: Search
-      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) `hybrid` (graph only) or `walk` (hybrid's graph search, then a cross-encoder beam walk in place of hybrid's expansion; the judge scores whole paths, and an item x reached by path p is kept when its relevance (s(p + x) - s(p)) / (1 - s(p)) is at least `walk_threshold`, chunks are ranked by the sum of 1/|pi(x)| over the kept items citing them). `chunk_top_k` caps the chunks returned. `graph_top_k` sets how many entities and relations graph search starts from and only applies to `hybrid` and `mix`.
+      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) `hybrid` (graph only) or `walk` (hybrid's graph search, then a cross-encoder beam walk in place of hybrid's expansion; the judge scores whole paths, and an item x reached by path p is kept when its relevance (s(p + x) - s(p)) / (1 - s(p)) is at least the server's `WALK_THRESHOLD`; chunks are ranked by the sum of 1/|pi(x)| over the kept items citing them). `chunk_top_k` caps the chunks returned. `graph_top_k` sets how many entities and relations graph search starts from and only applies to `hybrid` and `mix`.
       operationId: search_retrieve_post
       requestBody:
         content:
@@ -212,13 +212,6 @@ components:
             minimum: 1
           - type: 'null'
           title: Top K
-        walk_threshold:
-          anyOf:
-          - type: number
-            minimum: 0
-            maximum: 1
-          - type: 'null'
-          title: Walk Threshold
       type: object
       required:
       - question
