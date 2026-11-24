@@ -6,7 +6,6 @@ import math
 import httpx
 
 BATCH = 64
-PATH_JOIN = " | "
 SCORES = ("logit", "probability")
 CLIP = 1e-7
 
@@ -16,32 +15,20 @@ def to_logit(p: float) -> float:
     return math.log(p) - math.log1p(-p)
 
 
-def trim(answer: str, max_chars: int) -> str:
-    if len(answer) <= max_chars:
-        return answer
-    tail = answer[-max_chars:]
-    cut = tail.find(PATH_JOIN)
-    return tail[cut + len(PATH_JOIN) :] if 0 <= cut < len(tail) - len(PATH_JOIN) else tail
-
-
 class Judge:
     def __init__(
         self,
         endpoint: str,
         model: str,
-        max_chars: int | None = None,
-        scores: str = "logit",
+        scores: str,
     ) -> None:
         if scores not in SCORES:
             raise ValueError(f"scores must be one of {SCORES}, not {scores!r}")
         self.client = httpx.AsyncClient(base_url=endpoint, timeout=300, trust_env=False)
         self.model = model
-        self.max_chars = max_chars
         self.kind = scores
 
     async def scores(self, question: str, answers: list[str]) -> list[float]:
-        if self.max_chars is not None:
-            answers = [trim(answer, self.max_chars) for answer in answers]
         batches = [answers[start : start + BATCH] for start in range(0, len(answers), BATCH)]
         replies = await asyncio.gather(*(self.rerank(question, batch) for batch in batches))
         scores = [score for reply in replies for score in reply]
