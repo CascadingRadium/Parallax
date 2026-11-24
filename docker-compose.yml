@@ -24,30 +24,31 @@ services:
       - "8000:8000"
     volumes: *root-volume
     environment:
-      PROMPT_DIR: /opt/prompts
-      NLTK_DATA: /opt/wordnet
-      INPUT_DIR: /opt/parallax/data
-      INDEX_DIR: /opt/parallax/index
-      LLM_ENDPOINT: http://llm:8001
-      DOCLING_ENDPOINT: http://docling:8002
-      ENCODER_ENDPOINT: http://encoder:8003
-      LLM_MODEL: *llm-model
-      ENCODER_MODEL: *encoder-model
-      CROSS_ENCODER_MODEL: *cross-encoder-model
-      ENCODER_DIM: "1024"
-      ENCODER_MAX_TOKENS: "32768"
-      MAX_ASYNC: "32"
-      VLM_PROCESS_ENABLE: "true"
-      DOCLING_DO_OCR: "true"
-      DOCLING_OCR_PRESET: rapidocr
-      DOCLING_OCR_LANG: en
       CROSS_ENCODER_ENDPOINT: http://cross-encoder:8004
-      CROSS_ENCODER_MAX_CHARS: "1500"
+      CROSS_ENCODER_MAX_TOKENS: "512"
+      CROSS_ENCODER_MODEL: *cross-encoder-model
       CROSS_ENCODER_SCORES: probability
+      DOCLING_DO_OCR: "true"
+      DOCLING_ENDPOINT: http://docling:8002
+      DOCLING_OCR_LANG: en
+      DOCLING_OCR_PRESET: rapidocr
+      ENCODER_DIM: "1024"
+      ENCODER_ENDPOINT: http://encoder:8003
+      ENCODER_MAX_TOKENS: "32768"
+      ENCODER_MODEL: *encoder-model
+      GRAPH_REFRESH_SECONDS: "10"
+      HF_HUB_CACHE: /opt/parallax/models
+      INDEX_DIR: /opt/parallax/index
+      INPUT_DIR: /opt/parallax/data
+      LLM_ENDPOINT: http://llm:8001
+      LLM_MODEL: *llm-model
+      MAX_ASYNC: "32"
+      NLTK_DATA: /opt/wordnet
+      PROMPT_DIR: /opt/prompts
+      VLM_PROCESS_ENABLE: "true"
+      WALK_DEPTH: "2"
       WALK_THRESHOLD: "0.5"
       WALK_WIDTH: "3"
-      WALK_DEPTH: "2"
-      GRAPH_REFRESH_SECONDS: "10"
     depends_on:
       llm-ready:
         condition: service_completed_successfully
@@ -91,8 +92,8 @@ services:
   docling:
     image: ghcr.io/docling-project/docling-serve-cpu:v1.38.2
     environment:
-      UVICORN_PORT: "8002"
       DOCLING_DEVICE: cpu
+      UVICORN_PORT: "8002"
     restart: unless-stopped
     depends_on:
       encoder-ready:
