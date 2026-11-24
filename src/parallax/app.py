@@ -27,6 +27,7 @@ from parallax.generate import generate
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
 from parallax.retrieve import retrieve
 from parallax.walk.graph import LiveGraph
+from parallax.walk.judge import Judge
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +84,7 @@ def create_app() -> FastAPI:
             rag.doc_status,
         ]
 
+    judge = Judge(config.cross_encoder_endpoint, config.cross_encoder_model, config.cross_encoder_scores)
     graph = LiveGraph(
         lambda: rag.chunk_entity_relation_graph,
         lambda: rag.doc_status.get_status_counts(),
@@ -112,6 +114,7 @@ def create_app() -> FastAPI:
         yield
         watching.cancel()
         ingesting.cancel()
+        await judge.close()
         await rag.finalize_storages()
 
     app = FastAPI(
@@ -219,11 +222,11 @@ def create_app() -> FastAPI:
 
     @app.post("/retrieve")
     async def search(body: Question) -> dict:
-        return await retrieve(body.question, rag, corpus, graph.current, body.mode, body.top_k)
+        return await retrieve(body.question, rag, corpus, graph.current, judge, body.mode, body.top_k)
 
     @app.post("/chat")
     async def chat(body: Question) -> dict:
-        retrieval = await retrieve(body.question, rag, corpus, graph.current, body.mode, body.top_k)
+        retrieval = await retrieve(body.question, rag, corpus, graph.current, judge, body.mode, body.top_k)
         return await generate(body.question, retrieval, llm)
 
     return app
