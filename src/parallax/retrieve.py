@@ -6,14 +6,14 @@ from fastapi import HTTPException
 from lightrag import LightRAG, QueryParam
 from lightrag.operate import get_keywords_from_query
 
+from parallax.beam import BeamWalk
 from parallax.config import config
 from parallax.corpus import Corpus
+from parallax.graph import Graph
+from parallax.items import Entity, Item, Relation
+from parallax.judge import Judge
+from parallax.pool import Pool
 from parallax.provenance import build_chunk
-from parallax.walk.beam import BeamWalk
-from parallax.walk.graph import Graph
-from parallax.walk.items import Entity, Item, Relation
-from parallax.walk.judge import Judge
-from parallax.walk.pool import Pool
 
 Mode = Literal["mix", "naive", "hybrid", "walk"]
 

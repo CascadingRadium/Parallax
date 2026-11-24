@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from lightrag.base import BaseGraphStorage
 from lightrag.constants import GRAPH_FIELD_SEP
 
-from parallax.walk.items import Entity, Item, Relation
+from parallax.items import Entity, Item, Relation
 
 log = logging.getLogger(__name__)
 

@@ -3,10 +3,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace
 
-from parallax.walk.graph import Graph
-from parallax.walk.items import Item
-from parallax.walk.judge import Judge
-from parallax.walk.pool import Pool
+from parallax.graph import Graph
+from parallax.items import Item
+from parallax.judge import Judge
+from parallax.pool import Pool
 
 
 @dataclass(frozen=True)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import heapq
 from collections import defaultdict
 
-from parallax.walk.items import Item
+from parallax.items import Item
 
 
 class Pool:

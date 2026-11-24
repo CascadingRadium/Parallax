@@ -23,10 +23,10 @@ from parallax.cleanup import merge_split_entities
 from parallax.config import config
 from parallax.corpus import Corpus
 from parallax.generate import generate
+from parallax.graph import LiveGraph
+from parallax.judge import Judge
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
 from parallax.retrieve import Mode, retrieve
-from parallax.walk.graph import LiveGraph
-from parallax.walk.judge import Judge
 
 log = logging.getLogger(__name__)
 
