@@ -62,7 +62,7 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
 
     pool = ChunkPool()
     walk = BeamWalk(graph, judge, config.walk_width, config.walk_depth, config.walk_threshold)
-    result = await walk.walk(question, entities, relations, pool)
+    beams = await walk.walk(question, entities, relations, pool)
     chunk_ids = pool.top(top_k)
     records = await rag.text_chunks.get_by_ids(chunk_ids)
     hits = [
@@ -70,19 +70,14 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
         for chunk_id, record in zip(chunk_ids, records, strict=True)
         if record is not None
     ]
-    used = [entry.item for entry in result.used]
-    paths = [
-        {"items": [item.as_list() for item in entry.path], "score": entry.score, "relevance": entry.relevance} for entry in result.used
-    ]
+    used = [beam.tip for beam in beams]
+    paths = [{"items": [item.as_list() for item in beam.path], "score": beam.score, "relevance": beam.relevance} for beam in beams]
     return {
         "documents": await group_chunks(hits, rag, corpus),
         "entities": [{"entity_name": item.name} for item in used if isinstance(item, Entity)],
         "relationships": [{"src_id": item.src, "tgt_id": item.tgt} for item in used if isinstance(item, Relation)],
         "walk": {
             "seeds": len(entities) + len(relations),
-            "scored": result.scored,
-            "rounds": result.rounds,
-            "candidates": result.candidates,
             "pool": len(pool),
             "paths": paths,
         },
