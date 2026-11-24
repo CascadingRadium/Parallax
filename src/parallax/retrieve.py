@@ -62,9 +62,11 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
         seeds += [relation for hit in hits if (relation := graph.relation(hit["src_id"], hit["tgt_id"]))]
     seeds = list(dict.fromkeys(seeds))
 
-    pool = ChunkPool()
     walk = BeamWalk(graph, judge, config.walk_width, config.walk_depth, config.walk_threshold)
-    beams = await walk.walk(question, seeds, pool)
+    beams = await walk.walk(question, seeds)
+    pool = ChunkPool()
+    for beam in beams:
+        pool.merge(beam.pool)
     chunk_ids = pool.top(top_k)
     records = await rag.text_chunks.get_by_ids(chunk_ids)
     hits = [
@@ -72,7 +74,7 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
         for chunk_id, record in zip(chunk_ids, records, strict=True)
         if record is not None
     ]
-    used = [beam.tip for beam in beams]
+    used = list(dict.fromkeys(item for beam in beams for item in beam.path))
     paths = [{"items": [str(item) for item in beam.path], "score": beam.score} for beam in beams]
     return {
         "documents": await group_chunks(hits, rag, corpus),

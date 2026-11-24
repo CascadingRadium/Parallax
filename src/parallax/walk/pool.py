@@ -16,6 +16,15 @@ class ChunkPool:
         for chunk_id in chunks:
             self.weights[chunk_id] += score
 
+    def copy(self) -> ChunkPool:
+        pool = ChunkPool()
+        pool.weights.update(self.weights)
+        return pool
+
+    def merge(self, other: ChunkPool) -> None:
+        for chunk_id, weight in other.weights.items():
+            self.weights[chunk_id] += weight
+
     def weight(self, chunk_id: str) -> float:
         return self.weights.get(chunk_id, 0.0)
 
