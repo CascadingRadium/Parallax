@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field, replace
+
+from parallax.walk.graph import Graph
+from parallax.walk.items import Item
+from parallax.walk.judge import Judge
+from parallax.walk.pool import Pool
+
+
+@dataclass(frozen=True)
+class Beam:
+    path: tuple[Item, ...]
+    answer: str
+    score: float
+    pool: Pool = field(compare=False)
+    done: bool = False
+
+    @property
+    def tip(self) -> Item:
+        return self.path[-1]
+
+    @property
+    def items(self) -> frozenset[Item]:
+        return frozenset(self.path)
+
+    def extend(self, item: Item, answer: str, score: float) -> Beam:
+        pool = self.pool.copy()
+        pool.vote(item, sigmoid(score))
+        return Beam((*self.path, item), answer, score, pool)
+
+    def children(self, graph: Graph) -> list[Candidate]:
+        return [Candidate.of(self, item) for item in graph.neighbours(self.tip) if item not in self.path]
+
+    def finish(self) -> Beam:
+        return replace(self, done=True)
+
+
+@dataclass
+class Candidate:
+    parent: Beam | None
+    item: Item
+    answer: str
+    score: float = 0.0
+    gain: float = 0.0
+
+    @classmethod
+    def of(cls, parent: Beam | None, item: Item) -> Candidate:
+        return cls(parent, item, item.text() if parent is None else extend(parent.answer, item.text()))
+
+    def rate(self, score: float) -> None:
+        self.score = score
+        self.gain = relevance(score, None if self.parent is None else self.parent.score)
+
+    @property
+    def beam(self) -> Beam:
+        if self.parent is None:
+            pool = Pool()
+            pool.vote(self.item, sigmoid(self.score))
+            return Beam((self.item,), self.answer, self.score, pool)
+        return self.parent.extend(self.item, self.answer, self.score)
+
+
+class BeamWalk:
+    def __init__(self, graph: Graph, judge: Judge, width: int, depth: int, threshold: float) -> None:
+        self.graph = graph
+        self.judge = judge
+        self.width = width
+        self.depth = depth
+        self.threshold = threshold
+
+    async def walk(self, question: str, seeds: list[Item]) -> list[Beam]:
+        candidates = [Candidate.of(None, item) for item in seeds]
+        beams: list[Beam] = []
+        for _ in range(2 * self.depth + 1):
+            passed = await self.filter(question, candidates)
+            parents = {candidate.parent for candidate in passed}
+            finished = [beam.finish() for beam in beams if beam not in parents]
+            beams = self.top([candidate.beam for candidate in passed] + finished)
+            if all(beam.done for beam in beams):
+                break
+            candidates = [child for beam in beams if not beam.done for child in beam.children(self.graph)]
+        return beams
+
+    async def filter(self, question: str, candidates: list[Candidate]) -> list[Candidate]:
+        if not candidates:
+            return []
+        scores = await self.judge.scores(question, [candidate.answer for candidate in candidates])
+        for candidate, score in zip(candidates, scores, strict=True):
+            candidate.rate(score)
+        return [candidate for candidate in candidates if candidate.gain >= self.threshold]
+
+    def top(self, beams: list[Beam]) -> list[Beam]:
+        unique: dict[frozenset[Item], Beam] = {}
+        for beam in sorted(beams, key=lambda beam: beam.score, reverse=True):
+            unique.setdefault(beam.items, beam)
+        return list(unique.values())[: self.width]
+
+
+def sigmoid(z: float) -> float:
+    if z >= 0:
+        return 1 / (1 + math.exp(-z))
+    e = math.exp(z)
+    return e / (1 + e)
+
+
+def relevance(z_prime: float, z: float | None) -> float:
+    gain = 1.0 if z is None else -math.expm1(z - z_prime)
+    return sigmoid(z_prime) * gain
+
+
+def extend(answer: str, addition: str) -> str:
+    return f"{answer} {addition}"
