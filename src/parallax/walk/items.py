@@ -43,7 +43,7 @@ class Relation(Item):
         return self.src.name, self.tgt.name
 
     def text(self) -> str:
-        return f"{self.name}: {self.description}"
+        return f"{self} ({self.name}): {self.description}"
 
     def __str__(self) -> str:
         return f"{self.src.name} -- {self.tgt.name}"

@@ -100,7 +100,7 @@ paths:
   /retrieve:
     post:
       summary: Search
-      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) `hybrid` (graph only) or `walk` (hybrid's graph search, then a cross-encoder beam walk in place of hybrid's expansion; the judge scores whole paths, and an item x reached by path p is kept when its relevance (s(p + x) - s(p)) / (1 - s(p)) is at least the server's `WALK_THRESHOLD`; chunks are ranked by the sum of 1/|pi(x)| over the kept items citing them). `top_k` caps the chunks returned.
+      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) `hybrid` (graph only) or `walk` (hybrid's graph search, then a cross-encoder beam walk in place of hybrid's expansion; a beam search keeping the server's `WALK_WIDTH` best paths for up to `WALK_DEPTH` hops; the judge scores whole paths, and a path p is extended by an item x when the relevance (s(p + x) - s(p)) / (1 - s(p)) is at least the server's `WALK_THRESHOLD`; each kept item gives s(p + x) / |pi(x)| to each of its chunks pi(x), a chunk's weight is the sum over the distinct items citing it across the final paths, and chunks are ranked by weight). `top_k` caps the chunks returned.
       operationId: search_retrieve_post
       requestBody:
         content:

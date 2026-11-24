@@ -25,7 +25,7 @@ class Graph:
             self.entities[entity.name] = entity
             self.links[entity] = {}
         for edge in edges:
-            name = edge.get("id") or ""
+            name = edge.get("keywords") or ""
             description = describe(edge.get("description") or "")
             chunks = unmerge(edge.get("source_id") or "")
             src, tgt = self.entities.get(edge["source"]), self.entities.get(edge["target"])
