@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 class Question(BaseModel):
     question: str
     mode: Mode = "mix"
-    top_k: PositiveInt | None = None
+    top_k: PositiveInt
 
 
 def create_app() -> FastAPI:

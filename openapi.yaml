@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Parallax
-  description: 'Chat with your PDFs: text, tables, charts and images. Every answer cited to the page.'
+  description: "Chat with your PDFs: text, tables, charts and images. Every answer cited to the page."
   version: 0.1.0
 paths:
   /health:
@@ -10,12 +10,12 @@ paths:
       description: Check that the LLM, Docling and the encoder all answer.
       operationId: health_health_get
       responses:
-        '200':
+        "200":
           description: Every backing service is healthy
           content:
             application/json:
               schema: {}
-        '503':
+        "503":
           description: A backing service is down or unhealthy
   /ingest:
     post:
@@ -26,35 +26,35 @@ paths:
         content:
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/Body_add_ingest_post'
+              $ref: "#/components/schemas/Body_add_ingest_post"
         required: true
       responses:
-        '201':
+        "201":
           description: Successful Response
           content:
             application/json:
               schema: {}
-        '400':
+        "400":
           description: Extra form parts, the file has no name, or the layout tar is invalid
-        '409':
+        "409":
           description: A PDF with this name is already ingested
-        '415':
+        "415":
           description: The file is not a PDF
-        '422':
+        "422":
           description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                $ref: "#/components/schemas/HTTPValidationError"
   /clear:
     post:
       summary: Clear
       description: Delete every PDF and the whole index. Refused while any PDF is ingesting.
       operationId: clear_clear_post
       responses:
-        '204':
+        "204":
           description: Successful Response
-        '409':
+        "409":
           description: Ingest in progress (`ingesting` in /metrics is above 0); nothing was cleared
   /backup:
     post:
@@ -62,16 +62,16 @@ paths:
       description: Download the corpus and the index as one uncompressed tar. The API does not answer other requests while the tar is being built.
       operationId: backup_backup_post
       responses:
-        '200':
+        "200":
           description: The backup tar
           content:
             application/x-tar:
               schema:
                 type: string
                 contentMediaType: application/octet-stream
-        '409':
+        "409":
           description: Ingest in progress (`ingesting` in /metrics is above 0); nothing was written
-        '500':
+        "500":
           description: Building the tar failed
   /restore:
     post:
@@ -82,72 +82,72 @@ paths:
         content:
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/Body_restore_restore_post'
+              $ref: "#/components/schemas/Body_restore_restore_post"
         required: true
       responses:
-        '204':
+        "204":
           description: Successful Response
-        '400':
+        "400":
           description: The file is not a Parallax backup tar; nothing was changed
-        '409':
+        "409":
           description: The index is not empty; call /clear first
-        '422':
+        "422":
           description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+                $ref: "#/components/schemas/HTTPValidationError"
   /retrieve:
     post:
       summary: Search
-      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) `hybrid` (graph only) or `walk` (hybrid's graph search, then a cross-encoder beam walk in place of hybrid's expansion; the judge scores whole paths, and an item x reached by path p is kept when its relevance (s(p + x) - s(p)) / (1 - s(p)) is at least the server's `WALK_THRESHOLD`; chunks are ranked by the sum of 1/|pi(x)| over the kept items citing them). `chunk_top_k` caps the chunks returned. `graph_top_k` sets how many entities and relations graph search starts from and only applies to `hybrid` and `mix`.
+      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) `hybrid` (graph only) or `walk` (hybrid's graph search, then a cross-encoder beam walk in place of hybrid's expansion; the judge scores whole paths, and an item x reached by path p is kept when its relevance (s(p + x) - s(p)) / (1 - s(p)) is at least the server's `WALK_THRESHOLD`; chunks are ranked by the sum of 1/|pi(x)| over the kept items citing them). `top_k` caps the chunks returned.
       operationId: search_retrieve_post
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Question'
+              $ref: "#/components/schemas/Question"
         required: true
       responses:
-        '200':
+        "200":
           description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Retrieval'
-        '422':
+                $ref: "#/components/schemas/Retrieval"
+        "422":
           description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-        '500':
+                $ref: "#/components/schemas/HTTPValidationError"
+        "500":
           description: The query failed or found nothing
   /chat:
     post:
       summary: Chat
-      description: Answer a question from the retrieved chunks, entities and relationships. `mode`, `chunk_top_k` and `graph_top_k` work as in /retrieve.
+      description: Answer a question from the retrieved chunks, entities and relationships. `mode` and `top_k` work as in /retrieve.
       operationId: chat_chat_post
       requestBody:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Question'
+              $ref: "#/components/schemas/Question"
         required: true
       responses:
-        '200':
+        "200":
           description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Answer'
-        '422':
+                $ref: "#/components/schemas/Answer"
+        "422":
           description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-        '500':
+                $ref: "#/components/schemas/HTTPValidationError"
+        "500":
           description: The query failed or found nothing
   /metrics:
     get:
@@ -155,7 +155,7 @@ paths:
       description: Count PDFs by state. `searchable` have finished, `failed` have failed and `ingesting` are queued, running or having their split entities merged. Counts only move to `searchable` or `failed` once that merge is done.
       operationId: metrics_metrics_get
       responses:
-        '200':
+        "200":
           description: Successful Response
           content:
             application/json:
@@ -174,13 +174,13 @@ components:
           title: File
         layout:
           anyOf:
-          - type: string
-            contentMediaType: application/octet-stream
-          - type: 'null'
+            - type: string
+              contentMediaType: application/octet-stream
+            - type: "null"
           title: Layout
       type: object
       required:
-      - file
+        - file
       title: Body_add_ingest_post
     Body_restore_restore_post:
       properties:
@@ -190,7 +190,7 @@ components:
           title: File
       type: object
       required:
-      - file
+        - file
       title: Body_restore_restore_post
     Question:
       properties:
@@ -200,21 +200,20 @@ components:
         mode:
           type: string
           enum:
-          - mix
-          - naive
-          - hybrid
-          - walk
+            - mix
+            - naive
+            - hybrid
+            - walk
           default: mix
           title: Mode
         top_k:
-          anyOf:
-          - type: integer
-            minimum: 1
-          - type: 'null'
+          type: integer
+          minimum: 1
           title: Top K
       type: object
       required:
-      - question
+        - question
+        - top_k
       title: Question
     Chunk:
       properties:
@@ -243,12 +242,12 @@ components:
             type: object
       type: object
       required:
-      - chunk_id
-      - text
-      - tables
-      - images
-      - equations
-      - coordinates
+        - chunk_id
+        - text
+        - tables
+        - images
+        - equations
+        - coordinates
     Document:
       properties:
         name:
@@ -256,17 +255,17 @@ components:
         chunks:
           type: array
           items:
-            $ref: '#/components/schemas/Chunk'
+            $ref: "#/components/schemas/Chunk"
       type: object
       required:
-      - name
-      - chunks
+        - name
+        - chunks
     Retrieval:
       properties:
         documents:
           type: array
           items:
-            $ref: '#/components/schemas/Document'
+            $ref: "#/components/schemas/Document"
         entities:
           type: array
           items:
@@ -277,9 +276,9 @@ components:
             type: object
       type: object
       required:
-      - documents
-      - entities
-      - relationships
+        - documents
+        - entities
+        - relationships
     Source:
       properties:
         name:
@@ -294,10 +293,10 @@ components:
           type: string
       type: object
       required:
-      - name
-      - chunk_id
-      - pages
-      - text
+        - name
+        - chunk_id
+        - pages
+        - text
     Answer:
       properties:
         answer:
@@ -305,16 +304,16 @@ components:
         sources:
           type: array
           items:
-            $ref: '#/components/schemas/Source'
+            $ref: "#/components/schemas/Source"
       type: object
       required:
-      - answer
-      - sources
+        - answer
+        - sources
     HTTPValidationError:
       properties:
         detail:
           items:
-            $ref: '#/components/schemas/ValidationError'
+            $ref: "#/components/schemas/ValidationError"
           type: array
           title: Detail
       type: object
@@ -324,8 +323,8 @@ components:
         loc:
           items:
             anyOf:
-            - type: string
-            - type: integer
+              - type: string
+              - type: integer
           type: array
           title: Location
         msg:
@@ -341,8 +340,7 @@ components:
           title: Context
       type: object
       required:
-      - loc
-      - msg
-      - type
+        - loc
+        - msg
+        - type
       title: ValidationError
-
