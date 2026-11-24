@@ -1,54 +1,63 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 
 from lightrag.constants import GRAPH_FIELD_SEP
 
 
 class Item(ABC):
-    @abstractmethod
-    def text(self, data: dict) -> str:
-        """The item as the judge reads it."""
+    def __init__(self, name: str, description: str, chunks: list[str]) -> None:
+        self.name = name
+        self.description = description
+        self.chunks = chunks
 
     @abstractmethod
-    def as_list(self) -> list[str]:
-        """The item as a list for API output: ["entity", name] or ["relation", src, tgt]."""
+    def text(self) -> str: ...
 
-    def chunks(self, data: dict) -> list[str]:
-        """The ids of the chunks the item was extracted from (its provenance), in order and without repeats."""
-        return unmerge(data.get("source_id") or "")
+    @abstractmethod
+    def __str__(self) -> str: ...
 
 
-@dataclass(frozen=True)
 class Entity(Item):
-    name: str
+    def text(self) -> str:
+        return f"{self.name}: {self.description}"
 
-    def text(self, data: dict) -> str:
-        return f"{self.name}: {describe(data.get('description') or '')}"
+    def __str__(self) -> str:
+        return self.name
 
-    def as_list(self) -> list[str]:
-        return ["entity", self.name]
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Entity) and other.name == self.name
+
+    def __hash__(self) -> int:
+        return hash(("entity", self.name))
+
+    def __repr__(self) -> str:
+        return f"Entity({self.name!r})"
 
 
-@dataclass(frozen=True)
 class Relation(Item):
-    """An undirected edge: the endpoints are stored sorted, so Relation("b", "a") == Relation("a", "b")."""
+    def __init__(self, name: str, description: str, src: Entity, tgt: Entity, chunks: list[str]) -> None:
+        super().__init__(name, description, chunks)
+        self.src, self.tgt = sorted((src, tgt), key=lambda entity: entity.name)
 
-    src: str
-    tgt: str
+    @property
+    def key(self) -> tuple[str, str]:
+        return self.src.name, self.tgt.name
 
-    def __post_init__(self) -> None:
-        if self.src > self.tgt:
-            src, tgt = self.tgt, self.src
-            object.__setattr__(self, "src", src)
-            object.__setattr__(self, "tgt", tgt)
+    def text(self) -> str:
+        return f"{self.src.name} -- {self.tgt.name} ({self.name}): {self.description}"
 
-    def text(self, data: dict) -> str:
-        return f"{self.src} -- {self.tgt} ({data.get('keywords') or ''}): {describe(data.get('description') or '')}"
+    def __str__(self) -> str:
+        return f"{self.src.name} -- {self.tgt.name}"
 
-    def as_list(self) -> list[str]:
-        return ["relation", self.src, self.tgt]
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Relation) and other.key == self.key
+
+    def __hash__(self) -> int:
+        return hash(("relation", *self.key))
+
+    def __repr__(self) -> str:
+        return f"Relation({self.src.name!r}, {self.tgt.name!r})"
 
 
 def unmerge(value: str) -> list[str]:
