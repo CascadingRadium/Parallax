@@ -89,7 +89,7 @@ class BeamWalk:
         scores = await self.judge.scores(question, [candidate.answer for candidate in candidates])
         for candidate, score in zip(candidates, scores, strict=True):
             candidate.rate(score)
-        return [candidate for candidate in candidates if candidate.gain >= self.threshold]
+        return [candidate for candidate in candidates if candidate.parent is None or candidate.gain >= self.threshold]
 
     def top(self, beams: list[Beam]) -> list[Beam]:
         unique: dict[frozenset[Item], Beam] = {}
