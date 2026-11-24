@@ -74,10 +74,10 @@ class BeamWalk:
         candidates = [Candidate.of(None, item) for item in seeds]
         beams: list[Beam] = []
         for _ in range(2 * self.depth + 1):
-            passed = await self.filter(question, candidates)
-            parents = {candidate.parent for candidate in passed}
+            advanced = best(await self.filter(question, candidates))
+            parents = {candidate.parent for candidate in advanced}
             finished = [beam.finish() for beam in beams if beam not in parents]
-            beams = self.top([candidate.beam for candidate in passed] + finished)
+            beams = self.top([candidate.beam for candidate in advanced] + finished)
             if all(beam.done for beam in beams):
                 break
             candidates = [child for beam in beams if not beam.done for child in beam.children(self.graph)]
@@ -96,6 +96,13 @@ class BeamWalk:
         for beam in sorted(beams, key=lambda beam: beam.score, reverse=True):
             unique.setdefault(beam.items, beam)
         return list(unique.values())[: self.width]
+
+
+def best(candidates: list[Candidate]) -> list[Candidate]:
+    chosen: dict[Beam | Item, Candidate] = {}
+    for candidate in sorted(candidates, key=lambda candidate: candidate.score, reverse=True):
+        chosen.setdefault(candidate.parent or candidate.item, candidate)
+    return list(chosen.values())
 
 
 def sigmoid(z: float) -> float:
