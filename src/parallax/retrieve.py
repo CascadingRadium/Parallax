@@ -13,7 +13,7 @@ from parallax.walk.beam import BeamWalk
 from parallax.walk.graph import Graph
 from parallax.walk.items import Entity, Item, Relation
 from parallax.walk.judge import Judge
-from parallax.walk.pool import ChunkPool
+from parallax.walk.pool import Pool
 
 Mode = Literal["mix", "naive", "hybrid", "walk"]
 
@@ -64,7 +64,7 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
 
     walk = BeamWalk(graph, judge, config.walk_width, config.walk_depth, config.walk_threshold)
     beams = await walk.walk(question, seeds)
-    pool = ChunkPool()
+    pool = Pool()
     for beam in beams:
         pool.merge(beam.pool)
     chunk_ids = pool.top(top_k)
