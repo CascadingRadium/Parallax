@@ -25,7 +25,6 @@ services:
     volumes: *root-volume
     environment:
       CROSS_ENCODER_ENDPOINT: http://cross-encoder:8004
-      CROSS_ENCODER_MAX_TOKENS: "512"
       CROSS_ENCODER_MODEL: *cross-encoder-model
       CROSS_ENCODER_SCORES: probability
       DOCLING_DO_OCR: "true"
@@ -37,7 +36,6 @@ services:
       ENCODER_MAX_TOKENS: "32768"
       ENCODER_MODEL: *encoder-model
       GRAPH_REFRESH_SECONDS: "10"
-      HF_HUB_CACHE: /opt/parallax/models
       INDEX_DIR: /opt/parallax/index
       INPUT_DIR: /opt/parallax/data
       LLM_ENDPOINT: http://llm:8001
