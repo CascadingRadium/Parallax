@@ -30,6 +30,15 @@ class Graph:
     async def from_storage(cls, graph: BaseGraphStorage) -> Graph:
         return cls(await graph.get_all_nodes(), await graph.get_all_edges())
 
+    def __contains__(self, item: Item) -> bool:
+        return item in self.data
+
+    def text(self, item: Item) -> str:
+        return item.text(self.data[item])
+
+    def chunks(self, item: Item) -> list[str]:
+        return item.chunks(self.data[item])
+
     def neighbours(self, item: Item) -> list[Item]:
         if isinstance(item, Entity):
             return list(self.relations.get(item, {}))
