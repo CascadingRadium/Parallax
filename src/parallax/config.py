@@ -10,7 +10,6 @@ from typing import get_type_hints
 @dataclass(frozen=True)
 class Config:
     cross_encoder_endpoint: str
-    cross_encoder_max_tokens: int
     cross_encoder_model: str
     cross_encoder_scores: str
     docling_endpoint: str
