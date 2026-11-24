@@ -11,7 +11,7 @@ from parallax.corpus import Corpus
 from parallax.provenance import build_chunk
 from parallax.walk.beam import BeamWalk
 from parallax.walk.graph import Graph
-from parallax.walk.items import Entity, Relation
+from parallax.walk.items import Entity, Item, Relation
 from parallax.walk.judge import Judge
 from parallax.walk.pool import ChunkPool
 
@@ -53,16 +53,17 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
     hl_keywords, ll_keywords = await get_keywords_from_query(question, param, rag._build_global_config(), rag.llm_response_cache)
     if not hl_keywords and not ll_keywords:
         ll_keywords = [question]
-    entities = []
+    seeds: list[Item] = []
     if ll_keywords:
-        entities = [hit["entity_name"] for hit in await rag.entities_vdb.query(", ".join(ll_keywords), top_k=param.top_k)]
-    relations = []
+        hits = await rag.entities_vdb.query(", ".join(ll_keywords), top_k=param.top_k)
+        seeds += [Entity(hit["entity_name"]) for hit in hits]
     if hl_keywords:
-        relations = [(hit["src_id"], hit["tgt_id"]) for hit in await rag.relationships_vdb.query(", ".join(hl_keywords), top_k=param.top_k)]
+        hits = await rag.relationships_vdb.query(", ".join(hl_keywords), top_k=param.top_k)
+        seeds += [Relation(hit["src_id"], hit["tgt_id"]) for hit in hits]
 
     pool = ChunkPool()
     walk = BeamWalk(graph, judge, config.walk_width, config.walk_depth, config.walk_threshold)
-    beams = await walk.walk(question, entities, relations, pool)
+    beams = await walk.walk(question, seeds, pool)
     chunk_ids = pool.top(top_k)
     records = await rag.text_chunks.get_by_ids(chunk_ids)
     hits = [
@@ -77,7 +78,7 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
         "entities": [{"entity_name": item.name} for item in used if isinstance(item, Entity)],
         "relationships": [{"src_id": item.src, "tgt_id": item.tgt} for item in used if isinstance(item, Relation)],
         "walk": {
-            "seeds": len(entities) + len(relations),
+            "seeds": len(seeds),
             "pool": len(pool),
             "paths": paths,
         },
