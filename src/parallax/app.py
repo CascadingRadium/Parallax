@@ -7,7 +7,6 @@ import tempfile
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
-from typing import Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, UploadFile
@@ -25,7 +24,7 @@ from parallax.config import config
 from parallax.corpus import Corpus
 from parallax.generate import generate
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
-from parallax.retrieve import retrieve
+from parallax.retrieve import Mode, retrieve
 from parallax.walk.graph import LiveGraph
 from parallax.walk.judge import Judge
 
@@ -34,7 +33,7 @@ log = logging.getLogger(__name__)
 
 class Question(BaseModel):
     question: str
-    mode: Literal["mix", "naive", "hybrid", "walk"] = "mix"
+    mode: Mode = "mix"
     top_k: PositiveInt | None = None
 
 
