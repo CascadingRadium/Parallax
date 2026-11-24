@@ -71,7 +71,7 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
         if record is not None
     ]
     used = [beam.tip for beam in beams]
-    paths = [{"items": [item.as_list() for item in beam.path], "score": beam.score, "relevance": beam.relevance} for beam in beams]
+    paths = [{"items": [item.as_list() for item in beam.path], "score": beam.score} for beam in beams]
     return {
         "documents": await group_chunks(hits, rag, corpus),
         "entities": [{"entity_name": item.name} for item in used if isinstance(item, Entity)],
