@@ -60,6 +60,7 @@ async def walk_retrieve(question: str, rag: LightRAG, corpus: Corpus, graph: Gra
     if hl_keywords:
         hits = await rag.relationships_vdb.query(", ".join(hl_keywords), top_k=param.top_k)
         seeds += [Relation(hit["src_id"], hit["tgt_id"]) for hit in hits]
+    seeds = [item for item in dict.fromkeys(seeds) if item in graph]
 
     pool = ChunkPool()
     walk = BeamWalk(graph, judge, config.walk_width, config.walk_depth, config.walk_threshold)
