@@ -39,10 +39,10 @@ class Judge:
         return scores
 
     async def rerank(self, question: str, batch: list[str]) -> list[float]:
-        body = {"model": self.model, "query": question, "documents": batch}
+        body = {"model": self.model, "query": question, "texts": batch}
         reply = await self.client.post("/rerank", json=body)
         reply.raise_for_status()
-        by_index = {result["index"]: result["relevance_score"] for result in reply.json()["results"]}
+        by_index = {result["index"]: result["score"] for result in reply.json()}
         return [by_index[index] for index in range(len(batch))]
 
     async def close(self) -> None:
