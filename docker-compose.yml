@@ -1,7 +1,7 @@
 x-models:
   llm: &llm-model cyankiwi/Qwen3.5-4B-AWQ-4bit
   encoder: &encoder-model Qwen/Qwen3-Embedding-0.6B
-  cross-encoder: &cross-encoder-model cross-encoder/ms-marco-MiniLM-L-6-v2
+  cross-encoder: &cross-encoder-model changwen-jun/modernbert-walk
 
 x-volume: &root-volume
   - parallax-root:/opt/parallax
@@ -110,6 +110,7 @@ services:
       - --port=8004
       - --model-id
       - *cross-encoder-model
+      - --max-client-batch-size=64
       - --torch-device=cuda
       - --huggingface-hub-cache=/opt/parallax/models
     depends_on:
