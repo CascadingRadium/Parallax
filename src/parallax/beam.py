@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass, field, replace
 
 from parallax.graph import Graph
-from parallax.items import Item
+from parallax.items import Entity, Item, Relation
 from parallax.judge import Judge
 from parallax.pool import Pool
 
@@ -25,13 +25,14 @@ class Beam:
     def items(self) -> frozenset[Item]:
         return frozenset(self.path)
 
-    def extend(self, item: Item, answer: str, score: float) -> Beam:
+    def extend(self, items: tuple[Item, ...], answer: str, score: float) -> Beam:
         pool = self.pool.copy()
-        pool.vote(item, sigmoid(score))
-        return Beam((*self.path, item), answer, score, pool)
+        for item in items:
+            pool.vote(item, sigmoid(score))
+        return Beam((*self.path, *items), answer, score, pool)
 
-    def children(self, graph: Graph) -> list[Candidate]:
-        return [Candidate.of(self, item) for item in graph.neighbours(self.tip) if item not in self.path]
+    def children(self, graph: Graph, limit: int) -> list[Candidate]:
+        return [Candidate.of(self, step) for step in steps(graph, self.path, limit)]
 
     def finish(self) -> Beam:
         return replace(self, done=True)
@@ -40,14 +41,19 @@ class Beam:
 @dataclass
 class Candidate:
     parent: Beam | None
-    item: Item
+    items: tuple[Item, ...]
     answer: str
     score: float = 0.0
     gain: float = 0.0
 
+    @property
+    def item(self) -> Item:
+        return self.items[-1]
+
     @classmethod
-    def of(cls, parent: Beam | None, item: Item) -> Candidate:
-        return cls(parent, item, item.text() if parent is None else extend(parent.answer, item.text()))
+    def of(cls, parent: Beam | None, items: tuple[Item, ...]) -> Candidate:
+        text = step_text(items)
+        return cls(parent, items, text if parent is None else extend(parent.answer, text))
 
     def rate(self, score: float) -> None:
         self.score = score
@@ -57,9 +63,10 @@ class Candidate:
     def beam(self) -> Beam:
         if self.parent is None:
             pool = Pool()
-            pool.vote(self.item, sigmoid(self.score))
-            return Beam((self.item,), self.answer, self.score, pool)
-        return self.parent.extend(self.item, self.answer, self.score)
+            for item in self.items:
+                pool.vote(item, sigmoid(self.score))
+            return Beam(self.items, self.answer, self.score, pool)
+        return self.parent.extend(self.items, self.answer, self.score)
 
 
 class BeamWalk:
@@ -71,7 +78,7 @@ class BeamWalk:
         self.threshold = threshold
 
     async def walk(self, question: str, seeds: list[Item]) -> list[Beam]:
-        candidates = [Candidate.of(None, item) for item in seeds]
+        candidates = [Candidate.of(None, (item,)) for item in seeds]
         beams: list[Beam] = []
         for _ in range(2 * self.depth + 1):
             advanced = best(await self.filter(question, candidates))
@@ -80,7 +87,7 @@ class BeamWalk:
             beams = self.top([candidate.beam for candidate in advanced] + finished)
             if all(beam.done for beam in beams):
                 break
-            candidates = [child for beam in beams if not beam.done for child in beam.children(self.graph)]
+            candidates = [child for beam in beams if not beam.done for child in beam.children(self.graph, 2 * self.depth + 1)]
         return beams
 
     async def filter(self, question: str, candidates: list[Candidate]) -> list[Candidate]:
@@ -119,3 +126,22 @@ def relevance(z_prime: float, z: float | None) -> float:
 
 def extend(answer: str, addition: str) -> str:
     return f"{answer} {addition}"
+
+
+def step_text(items: tuple[Item, ...]) -> str:
+    return " ".join(item.text() for item in items)
+
+
+def steps(graph: Graph, path: tuple[Item, ...] | list[Item], limit: int) -> list[tuple[Item, ...]]:
+    tip, seen = path[-1], set(path)
+    if isinstance(tip, Relation):
+        moves = [(entity,) for entity in graph.neighbours(tip) if entity not in seen]
+    elif isinstance(tip, Entity):
+        moves = []
+        for relation in graph.neighbours(tip):
+            far = relation.tgt if relation.src == tip else relation.src
+            if relation not in seen and far not in seen:
+                moves.append((relation, far))
+    else:
+        moves = []
+    return [move for move in moves if len(path) + len(move) <= limit]
