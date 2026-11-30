@@ -16,10 +16,13 @@ dependencies = [
     "pydantic==2.14.2",
     "uvicorn==0.54.0",
     "python-multipart==0.0.32",
+    "bm25s==0.3.14",
+    "numpy>=2",
 ]
 
 [project.optional-dependencies]
-dev = ["ruff"]
+walker = ["torch==2.14.1", "transformers==5.20.1", "huggingface_hub==1.33.0"]
+dev = ["ruff", "pytest==9.1.1", "pytest-asyncio==1.4.0", "pytest-cov==7.1.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -31,3 +34,8 @@ src = ["src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+asyncio_mode = "auto"
+addopts = "--cov=parallax --cov-branch --cov-report=term-missing --cov-fail-under=100"

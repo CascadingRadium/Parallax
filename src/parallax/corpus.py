@@ -30,9 +30,6 @@ class Corpus:
             else:
                 entry.unlink()
 
-    def path(self, name: str) -> Path:
-        return self.root / name
-
     def layout_dir(self, name: str) -> Path:
         return self.root / f"{name}.layout"
 

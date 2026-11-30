@@ -6,6 +6,6 @@
 **/*.egg-info
 build
 dist
-tests
+test
 *.md
 *.pdf

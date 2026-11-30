@@ -1,34 +1,28 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import shutil
 import tempfile
 from contextlib import asynccontextmanager
-from functools import partial
 from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
-from lightrag import LightRAG
 from lightrag.kg.shared_storage import finalize_share_data
-from lightrag.llm.openai import openai_complete_if_cache, openai_embed
 from lightrag.parser.routing import resolve_chunk_options
-from lightrag.utils import EmbeddingFunc
 from pydantic import BaseModel, PositiveInt
 
 from parallax.backup import CORPUS_DIR, INDEX_DIR, backup_name, read_chunks, unpack_backup, write_backup
-from parallax.cleanup import merge_split_entities
 from parallax.config import config
 from parallax.corpus import Corpus
 from parallax.generate import generate
 from parallax.graph import LiveGraph
-from parallax.judge import Judge
+from parallax.ingest import IngestQueue
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
-from parallax.retrieve import Mode, retrieve
-
-log = logging.getLogger(__name__)
+from parallax.rag import build_rag, language_model, storages
+from parallax.retrieve import Mode, Retriever
+from parallax.walker.client import WalkerClient
 
 
 class Question(BaseModel):
@@ -38,82 +32,26 @@ class Question(BaseModel):
 
 
 def create_app() -> FastAPI:
-    endpoints = [config.llm_endpoint, config.docling_endpoint, config.encoder_endpoint]
+    endpoints = [config.llm_endpoint, config.docling_endpoint, config.encoder_endpoint, config.walker_endpoint]
     corpus = Corpus(config.input_dir)
-    pending = asyncio.Event()
-    settled = asyncio.Event()
-    llm = partial(
-        openai_complete_if_cache,
-        config.llm_model,
-        base_url=f"{config.llm_endpoint}/v1",
-        api_key="EMPTY",
-        temperature=0,
-        extra_body={"chat_template_kwargs": {"enable_thinking": False}},
-    )
-
-    def build_rag() -> LightRAG:
-        return LightRAG(
-            working_dir=config.index_dir,
-            llm_model_name=config.llm_model,
-            addon_params={"entity_type_prompt_file": "parallax.yml"},
-            llm_model_func=llm,
-            embedding_func=EmbeddingFunc(
-                embedding_dim=config.encoder_dim,
-                max_token_size=config.encoder_max_tokens,
-                model_name=config.encoder_model,
-                func=partial(openai_embed.func, model=config.encoder_model, base_url=f"{config.encoder_endpoint}/v1", api_key="EMPTY"),
-            ),
-        )
-
-    rag = build_rag()
-
-    def storages() -> list:
-        return [
-            rag.llm_response_cache,
-            rag.text_chunks,
-            rag.full_docs,
-            rag.full_entities,
-            rag.full_relations,
-            rag.entity_chunks,
-            rag.relation_chunks,
-            rag.entities_vdb,
-            rag.relationships_vdb,
-            rag.chunks_vdb,
-            rag.chunk_entity_relation_graph,
-            rag.doc_status,
-        ]
-
-    judge = Judge(config.cross_encoder_endpoint, config.cross_encoder_model, config.cross_encoder_scores)
-    graph = LiveGraph(
-        lambda: rag.chunk_entity_relation_graph,
-        lambda: rag.doc_status.get_status_counts(),
-        config.graph_refresh_seconds,
-    )
+    queue = IngestQueue()
+    llm = language_model(config)
+    rag = build_rag(config, llm)
+    walker = WalkerClient(config.walker_endpoint)
+    retriever = Retriever(corpus, walker)
+    graph = LiveGraph(lambda: rag.chunk_entity_relation_graph, lambda: rag.doc_status.get_status_counts(), config.graph_refresh_seconds)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await rag.initialize_storages()
         await graph.refresh()
-
-        async def ingest_worker() -> None:
-            while True:
-                try:
-                    await rag.apipeline_process_enqueue_documents()
-                    await merge_split_entities(rag)
-                    graph.changed()
-                except Exception:
-                    log.exception("ingest failed")
-                if not pending.is_set():
-                    settled.set()
-                await pending.wait()
-                pending.clear()
-
-        ingesting = asyncio.create_task(ingest_worker())
+        ingesting = asyncio.create_task(queue.run(lambda: rag, graph))
         watching = asyncio.create_task(graph.watch())
         yield
         watching.cancel()
         ingesting.cancel()
-        await judge.close()
+        await asyncio.gather(watching, ingesting, return_exceptions=True)
+        await walker.close()
         await rag.finalize_storages()
 
     app = FastAPI(
@@ -159,19 +97,17 @@ def create_app() -> FastAPI:
                 raise HTTPException(400, f"invalid layout tar: {error}") from None
             corpus.add_layout(file.filename, dump_layout(rows), images)
             corpus.add(file.filename, pdf)
-            addon_params = rag.addon_params  # pyright: ignore[reportAttributeAccessIssue]
-            options = resolve_chunk_options(addon_params, split_by_character=CHUNK_SEPARATOR, split_by_character_only=True)
+            options = resolve_chunk_options(rag.addon_params, split_by_character=CHUNK_SEPARATOR, split_by_character_only=True)
             options["fixed_token"]["chunk_token_size"] = config.encoder_max_tokens
             text = CHUNK_SEPARATOR.join(chunk_text(row) for row in rows)
             await rag.apipeline_enqueue_documents(text, file_paths=[file.filename], chunk_options=options)
-        settled.clear()
-        pending.set()
+        queue.submit()
 
     @app.post("/clear", status_code=204)
     async def clear() -> None:
         if (await metrics())["ingesting"] > 0:
             raise HTTPException(409, "ingest in progress")
-        await asyncio.gather(*(storage.drop() for storage in storages()))
+        await asyncio.gather(*(storage.drop() for storage in storages(rag)))
         corpus.clear()
         await graph.refresh()
 
@@ -179,7 +115,7 @@ def create_app() -> FastAPI:
     async def backup() -> StreamingResponse:
         if (await metrics())["ingesting"] > 0:
             raise HTTPException(409, "ingest in progress")
-        await asyncio.gather(*(storage.index_done_callback() for storage in storages()))
+        await asyncio.gather(*(storage.index_done_callback() for storage in storages(rag)))
         file = tempfile.TemporaryFile(dir=corpus.root.parent)
         try:
             write_backup(file, corpus.root, Path(rag.working_dir))
@@ -207,25 +143,21 @@ def create_app() -> FastAPI:
                 shutil.copytree(Path(folder) / CORPUS_DIR, corpus.root, dirs_exist_ok=True)
                 shutil.copytree(Path(folder) / INDEX_DIR, rag.working_dir, dirs_exist_ok=True)
             finally:
-                rag = build_rag()
+                rag = build_rag(config, llm)
                 await rag.initialize_storages()
                 await graph.refresh()
 
     @app.get("/metrics")
     async def metrics() -> dict[str, int]:
-        counts = await rag.doc_status.get_status_counts()
-        if not settled.is_set():
-            return {"searchable": 0, "failed": 0, "ingesting": max(sum(counts.values()), 1)}
-        searchable, failed = counts.get("processed", 0), counts.get("failed", 0)
-        return {"searchable": searchable, "failed": failed, "ingesting": sum(counts.values()) - searchable - failed}
+        return queue.metrics(await rag.doc_status.get_status_counts())
 
     @app.post("/retrieve")
     async def search(body: Question) -> dict:
-        return await retrieve(body.question, rag, corpus, graph.current, judge, body.mode, body.top_k)
+        return await retriever.retrieve(body.question, rag, graph.current, body.mode, body.top_k)
 
     @app.post("/chat")
     async def chat(body: Question) -> dict:
-        retrieval = await retrieve(body.question, rag, corpus, graph.current, judge, body.mode, body.top_k)
+        retrieval = await retriever.retrieve(body.question, rag, graph.current, body.mode, body.top_k)
         return await generate(body.question, retrieval, llm)
 
     return app

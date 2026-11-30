@@ -41,3 +41,16 @@ curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"
   the vision-language model, for extraction and answers
 - [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
   embeddings, served by [Infinity](https://github.com/michaelfeil/infinity)
+- [gte-reranker-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base):
+  the base of the fine-tuned graph walker behind `mode: walk`, served by the `walker` service, which downloads the
+  checkpoint from the private Hugging Face repo `CascadingRadium/parallax-walker` at a pinned revision (export `HF_TOKEN`
+  before `docker compose up`)
+
+## Tests
+
+`test/test_parallax.py` runs every test with all external services mocked, and fails below 100% line and branch coverage.
+
+```bash
+pip install -e ".[walker,dev]"
+python -m pytest
+```

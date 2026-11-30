@@ -9,9 +9,6 @@ from typing import get_type_hints
 
 @dataclass(frozen=True)
 class Config:
-    cross_encoder_endpoint: str
-    cross_encoder_model: str
-    cross_encoder_scores: str
     docling_endpoint: str
     encoder_dim: int
     encoder_endpoint: str
@@ -22,9 +19,7 @@ class Config:
     input_dir: str
     llm_endpoint: str
     llm_model: str
-    walk_depth: int
-    walk_threshold: float
-    walk_width: int
+    walker_endpoint: str
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> Config:

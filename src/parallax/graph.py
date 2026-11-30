@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from lightrag.base import BaseGraphStorage
 from lightrag.constants import GRAPH_FIELD_SEP
 
-from parallax.items import Entity, Item, Relation
+from parallax.items import Entity, Hop, Item, Relation
 
 log = logging.getLogger(__name__)
 
@@ -41,6 +41,24 @@ class Graph:
     async def from_storage(cls, graph: BaseGraphStorage) -> Graph:
         return cls(await graph.get_all_nodes(), await graph.get_all_edges())
 
+    @classmethod
+    def from_payload(cls, payload: dict) -> Graph:
+        nodes = [{"id": entity["name"], "description": entity["description"]} for entity in payload["entities"]]
+        edges = [
+            {"source": relation["src"], "target": relation["tgt"], "keywords": relation["name"], "description": relation["description"]}
+            for relation in payload["relations"]
+        ]
+        return cls(nodes, edges)
+
+    def payload(self) -> dict:
+        return {
+            "entities": [{"name": entity.name, "description": entity.description} for entity in self.entities.values()],
+            "relations": [
+                {"name": relation.name, "description": relation.description, "src": relation.src.name, "tgt": relation.tgt.name}
+                for relation in self.relations.values()
+            ],
+        }
+
     def entity(self, name: str) -> Entity | None:
         return self.entities.get(name)
 
@@ -54,6 +72,9 @@ class Graph:
         if isinstance(item, Relation):
             return list(dict.fromkeys((item.src, item.tgt)))
         return []
+
+    def hops(self, entity: Entity) -> list[Hop]:
+        return [Hop(relation, relation.tgt if relation.src == entity else relation.src) for relation in self.links.get(entity, {})]
 
 
 class LiveGraph:

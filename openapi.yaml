@@ -7,7 +7,7 @@ paths:
   /health:
     get:
       summary: Health
-      description: Check that the LLM, Docling and the encoder all answer.
+      description: Check that the LLM, Docling, the encoder and the walker all answer.
       operationId: health_health_get
       responses:
         "200":
@@ -100,7 +100,7 @@ paths:
   /retrieve:
     post:
       summary: Search
-      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only) `hybrid` (graph only) or `walk` (hybrid's graph search, then a cross-encoder beam walk in place of hybrid's expansion; a beam search keeping the server's `WALK_WIDTH` best paths for up to `WALK_DEPTH` hops; the judge scores whole paths, and a path p is extended by an item x when the relevance (s(p + x) - s(p)) / (1 - s(p)) is at least the server's `WALK_THRESHOLD`; each kept item gives s(p + x) / |pi(x)| to each of its chunks pi(x), a chunk's weight is the sum over the distinct items citing it across the final paths, and chunks are ranked by weight). `top_k` caps the chunks returned.
+      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only), `hybrid` (graph only) or `walk`. `walk` takes the 3 best entities of a hybrid search (dense vector search and BM25 over the entities, fused by reciprocal rank fusion), lets the fine-tuned graph walker (Asai et al., ICLR 2020, on gte-reranker-modernbert-base) walk from each with a beam of 3 until it stops, and ranks every chunk of the accepted entities and relations by reciprocal rank fusion of cosine similarity to the question, the walker's probabilities spread over each item's chunks, and BM25. `top_k` caps the chunks returned.
       operationId: search_retrieve_post
       requestBody:
         content:
@@ -274,6 +274,35 @@ components:
           type: array
           items:
             type: object
+        keywords:
+          type: object
+          description: For modes other than `walk`, the keywords LightRAG's LLM extracted and searched with, `high_level` (relations) and `low_level` (entities).
+          properties:
+            high_level:
+              type: array
+              items:
+                type: string
+            low_level:
+              type: array
+              items:
+                type: string
+        walk:
+          type: object
+          description: For mode `walk`, the seed entities and every accepted entity or relation with the walker's probability, in the order the walk accepted them.
+          properties:
+            seeds:
+              type: array
+              items:
+                type: string
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  item:
+                    type: string
+                  p:
+                    type: number
       type: object
       required:
         - documents

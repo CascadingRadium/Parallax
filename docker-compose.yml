@@ -1,7 +1,6 @@
 x-models:
   llm: &llm-model cyankiwi/Qwen3.5-4B-AWQ-4bit
   encoder: &encoder-model Qwen/Qwen3-Embedding-0.6B
-  cross-encoder: &cross-encoder-model changwen-jun/modernbert-walk
 
 x-volume: &root-volume
   - parallax-root:/opt/parallax
@@ -24,9 +23,6 @@ services:
       - "8000:8000"
     volumes: *root-volume
     environment:
-      CROSS_ENCODER_ENDPOINT: http://cross-encoder:8004
-      CROSS_ENCODER_MODEL: *cross-encoder-model
-      CROSS_ENCODER_SCORES: probability
       DOCLING_DO_OCR: "true"
       DOCLING_ENDPOINT: http://docling:8002
       DOCLING_OCR_LANG: en
@@ -44,9 +40,7 @@ services:
       NLTK_DATA: /opt/wordnet
       PROMPT_DIR: /opt/prompts
       VLM_PROCESS_ENABLE: "true"
-      WALK_DEPTH: "2"
-      WALK_THRESHOLD: "0.5"
-      WALK_WIDTH: "3"
+      WALKER_ENDPOINT: http://walker:8005
     depends_on:
       llm-ready:
         condition: service_completed_successfully
@@ -54,7 +48,7 @@ services:
         condition: service_completed_successfully
       encoder-ready:
         condition: service_completed_successfully
-      cross-encoder-ready:
+      walker-ready:
         condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
@@ -103,25 +97,29 @@ services:
     depends_on:
       - docling
 
-  # GPU start order: llm, then cross-encoder, then encoder, so each sees the memory the previous one left.
-  cross-encoder:
-    <<: *infinity
-    command:
-      - --port=8004
-      - --model-id
-      - *cross-encoder-model
-      - --max-client-batch-size=64
-      - --torch-device=cuda
-      - --huggingface-hub-cache=/opt/parallax/models
+  walker:
+    build:
+      context: .
+      dockerfile: walker.Dockerfile
+    image: parallax-walker:latest
+    environment:
+      HF_HOME: /opt/parallax/models
+      HF_TOKEN: ${HF_TOKEN:?set HF_TOKEN to a token that can read CascadingRadium/parallax-walker}
+      WALKER_FILE: walker.pt
+      WALKER_REPO: CascadingRadium/parallax-walker
+      WALKER_REVISION: 0a272eec368667f24191ff8d06e678da52efdbdb
+    volumes: *root-volume
+    gpus: all
+    restart: unless-stopped
     depends_on:
       llm-ready:
         condition: service_completed_successfully
 
-  cross-encoder-ready:
+  walker-ready:
     <<: *ready
-    entrypoint: [ "sh", "-c", "until curl -sf http://cross-encoder:8004/health; do sleep 5; done" ]
+    entrypoint: [ "sh", "-c", "until curl -sf http://walker:8005/health; do sleep 5; done" ]
     depends_on:
-      - cross-encoder
+      - walker
 
   encoder:
     <<: *infinity
@@ -132,7 +130,7 @@ services:
       - --torch-device=cuda
       - --huggingface-hub-cache=/opt/parallax/models
     depends_on:
-      cross-encoder-ready:
+      walker-ready:
         condition: service_completed_successfully
 
   encoder-ready:

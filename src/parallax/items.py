@@ -56,3 +56,18 @@ class Relation(Item):
 
     def __repr__(self) -> str:
         return f"Relation({self.src.name!r}, {self.tgt.name!r})"
+
+
+class Hop:
+    def __init__(self, relation: Relation, entity: Entity) -> None:
+        self.relation = relation
+        self.entity = entity
+
+    def text(self) -> str:
+        return f"{self.relation.text()} {self.entity.text()}"
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Hop) and (other.relation, other.entity) == (self.relation, self.entity)
+
+    def __hash__(self) -> int:
+        return hash(("hop", self.relation, self.entity))
