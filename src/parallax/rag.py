@@ -27,6 +27,7 @@ def build_rag(config: Config, llm: Callable[..., Awaitable[str]]) -> LightRAG:
         llm_model_name=config.llm_model,
         addon_params={"entity_type_prompt_file": "parallax.yml"},
         llm_model_func=llm,
+        enable_llm_cache=False,
         embedding_func=EmbeddingFunc(
             embedding_dim=config.encoder_dim,
             max_token_size=config.encoder_max_tokens,
