@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import bm25s
 
 
@@ -9,6 +11,18 @@ class Lexical:
         self.retriever = bm25s.BM25()
         if texts:
             self.retriever.index(bm25s.tokenize(texts, stopwords="en", show_progress=False), show_progress=False)
+
+    @classmethod
+    def load(cls, folder: Path, size: int) -> Lexical:
+        lexical = cls([])
+        lexical.size = size
+        if size:
+            lexical.retriever = bm25s.BM25.load(str(folder), show_progress=False)
+        return lexical
+
+    def save(self, folder: Path) -> None:
+        if self.size:
+            self.retriever.save(str(folder), show_progress=False)
 
     def ranks(self, query: str, limit: int) -> dict[int, int]:
         if not self.size:

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import os
+import threading
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 
 import torch
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from huggingface_hub import hf_hub_download
 from pydantic import BaseModel
 
@@ -34,7 +36,7 @@ class GraphPayload(BaseModel):
 class WalkRequest(BaseModel):
     question: str
     seeds: list[str]
-    graph: GraphPayload
+    graph: str
 
 
 def load_model(checkpoint: str, device: str) -> CrossWalker:
@@ -44,8 +46,13 @@ def load_model(checkpoint: str, device: str) -> CrossWalker:
     return model
 
 
+GRAPHS = 8
+
+
 def create_app() -> FastAPI:
     state: dict[str, CrossWalker] = {}
+    graphs: OrderedDict[str, Graph] = OrderedDict()
+    lock = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -60,9 +67,21 @@ def create_app() -> FastAPI:
     async def health() -> None:
         return None
 
+    @app.put("/graphs/{version}", status_code=204)
+    def upload(version: str, body: GraphPayload) -> None:
+        graph = Graph.from_payload(body.model_dump())
+        with lock:
+            graphs[version] = graph
+            graphs.move_to_end(version)
+            while len(graphs) > GRAPHS:
+                graphs.popitem(last=False)
+
     @app.post("/walk")
     def walk(body: WalkRequest) -> dict:
-        graph = Graph.from_payload(body.graph.model_dump())
+        with lock:
+            graph = graphs.get(body.graph)
+        if graph is None:
+            raise HTTPException(404, "unknown graph, upload it to /graphs/{version} first")
         seeds = [entity for name in body.seeds if (entity := graph.entity(name)) is not None]
         walked, probability = BeamWalk(state["model"], graph, body.question).run(seeds)
         rows = []

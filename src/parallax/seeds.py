@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from lightrag.base import BaseVectorStorage
 
 from parallax.graph import Graph
@@ -12,10 +15,24 @@ MISSING = 999
 
 
 class SeedSearch:
-    def __init__(self, graph: Graph) -> None:
+    def __init__(self, graph: Graph, entities: list[Entity], lexical: Lexical) -> None:
         self.graph = graph
-        self.entities = list(graph.entities.values())
-        self.lexical = Lexical([entity.text() for entity in self.entities])
+        self.entities = entities
+        self.lexical = lexical
+
+    @classmethod
+    def build(cls, graph: Graph) -> SeedSearch:
+        entities = list(graph.entities.values())
+        return cls(graph, entities, Lexical([entity.text() for entity in entities]))
+
+    @classmethod
+    def load(cls, folder: Path, graph: Graph) -> SeedSearch:
+        names = json.loads((folder / "entity_names.json").read_text())
+        return cls(graph, [graph.entities[name] for name in names], Lexical.load(folder / "entity_bm25", len(names)))
+
+    def save(self, folder: Path) -> None:
+        (folder / "entity_names.json").write_text(json.dumps([entity.name for entity in self.entities]))
+        self.lexical.save(folder / "entity_bm25")
 
     async def search(self, vdb: BaseVectorStorage, question: str, vector: list[float], count: int) -> list[Entity]:
         if not self.entities:

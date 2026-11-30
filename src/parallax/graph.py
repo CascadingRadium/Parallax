@@ -1,15 +1,9 @@
 from __future__ import annotations
 
-import asyncio
-import logging
-from collections.abc import Awaitable, Callable
-
 from lightrag.base import BaseGraphStorage
 from lightrag.constants import GRAPH_FIELD_SEP
 
 from parallax.items import Entity, Hop, Item, Relation
-
-log = logging.getLogger(__name__)
 
 
 class Graph:
@@ -17,6 +11,7 @@ class Graph:
         self.entities: dict[str, Entity] = {}
         self.relations: dict[tuple[str, str], Relation] = {}
         self.links: dict[Entity, dict[Relation, None]] = {}
+        self.hop_lists: dict[Entity, list[Hop]] = {}
         for node in nodes:
             name = node["id"]
             description = describe(node.get("description") or "")
@@ -74,49 +69,10 @@ class Graph:
         return []
 
     def hops(self, entity: Entity) -> list[Hop]:
-        return [Hop(relation, relation.tgt if relation.src == entity else relation.src) for relation in self.links.get(entity, {})]
-
-
-class LiveGraph:
-    def __init__(
-        self,
-        source: Callable[[], BaseGraphStorage],
-        probe: Callable[[], Awaitable[object]],
-        interval: float,
-    ) -> None:
-        self.source = source
-        self.probe = probe
-        self.interval = interval
-        self.current = Graph([], [])
-        self.generation = 0
-        self.stamp: tuple | None = None
-        self.lock = asyncio.Lock()
-
-    def changed(self) -> None:
-        self.generation += 1
-
-    async def fingerprint(self) -> tuple:
-        return (self.generation, await self.probe())
-
-    async def refresh(self) -> None:
-        async with self.lock:
-            stamp = await self.fingerprint()
-            self.current = await Graph.from_storage(self.source())
-            self.stamp = stamp
-
-    async def tick(self) -> bool:
-        if await self.fingerprint() == self.stamp:
-            return False
-        await self.refresh()
-        return True
-
-    async def watch(self) -> None:
-        while True:
-            await asyncio.sleep(self.interval)
-            try:
-                await self.tick()
-            except Exception:
-                log.exception("graph refresh failed")
+        if entity not in self.hop_lists:
+            links = self.links.get(entity, {})
+            self.hop_lists[entity] = [Hop(relation, relation.tgt if relation.src == entity else relation.src) for relation in links]
+        return self.hop_lists[entity]
 
 
 def unmerge(value: str) -> list[str]:

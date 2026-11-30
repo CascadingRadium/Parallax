@@ -7,7 +7,7 @@ from collections.abc import Callable
 from lightrag import LightRAG
 
 from parallax.cleanup import merge_split_entities
-from parallax.graph import LiveGraph
+from parallax.live import LiveIndex
 
 log = logging.getLogger(__name__)
 
@@ -21,12 +21,12 @@ class IngestQueue:
         self.settled.clear()
         self.pending.set()
 
-    async def run(self, rag: Callable[[], LightRAG], graph: LiveGraph) -> None:
+    async def run(self, rag: Callable[[], LightRAG], live: LiveIndex) -> None:
         while True:
             try:
                 await rag().apipeline_process_enqueue_documents()
                 await merge_split_entities(rag())
-                graph.changed()
+                await live.refresh()
             except Exception:
                 log.exception("ingest failed")
             if not self.pending.is_set():

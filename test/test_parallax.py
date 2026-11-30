@@ -28,13 +28,15 @@ from parallax.cleanup import folded_name, group_key, merge_split_entities, plan_
 from parallax.config import Config
 from parallax.corpus import Corpus
 from parallax.generate import clean, generate, generator_prompt
-from parallax.graph import Graph, LiveGraph, describe, unmerge
+from parallax.graph import Graph, describe, unmerge
 from parallax.items import Entity, Hop, Relation
 from parallax.layout import IMAGES_DIR, chunk_text, dump_layout, parse_layout, read_layout_tar
 from parallax.lexical import Lexical
-from parallax.provenance import add_layout_row, build_chunk, read_sidecar
+from parallax.live import LiveIndex
+from parallax.prepared import FOLDER, Prepared
+from parallax.provenance import Provenance, read_sidecar, render
 from parallax.ranking import rank, rrf
-from parallax.retrieve import Retriever, WalkIndex
+from parallax.retrieve import Retriever
 from parallax.seeds import SeedSearch
 from parallax.walker.beam import BeamWalk
 from parallax.walker.client import WalkerClient
@@ -297,21 +299,27 @@ async def test_graph_from_storage():
     assert list(loaded.entities) == ["apple", "banana", "cherry", "date"]
 
 
-async def test_live_graph():
-    kg = FakeKG(NODES[:1])
-    counts = {"processed": 1}
+async def test_live_index(tmp_path):
+    rag = FakeRAG(working_dir=str(tmp_path / "index"))
+    rag.chunk_entity_relation_graph.nodes = NODES[:1]
+    rag.chunk_entity_relation_graph.edges = []
+    rag.doc_status.counts = {"processed": 1}
+    uploads = []
 
-    async def probe() -> dict:
-        return dict(counts)
+    def handler(request: httpx.Request) -> httpx.Response:
+        uploads.append(request.url.path)
+        return httpx.Response(204 if len(uploads) == 1 else 500)
 
-    live = LiveGraph(lambda: kg, probe, 0)
-    assert live.current.entities == {}
+    live = LiveIndex(lambda: rag, Corpus(tmp_path / "corpus"), WalkerClient("http://walker", httpx.MockTransport(handler)), 0)
+    assert live.current.graph.entities == {} and live.folder() == tmp_path / "index" / FOLDER
     await live.refresh()
-    assert list(live.current.entities) == ["apple"]
+    assert list(live.current.graph.entities) == ["apple"] and uploads == [f"/graphs/{live.current.version}"]
+    assert (live.folder() / "manifest.json").is_file()
     assert await live.tick() is False
-    live.changed()
-    kg.nodes = NODES
-    assert await live.tick() is True and len(live.current.entities) == 4
+    rag.chunk_entity_relation_graph.nodes = NODES
+    rag.chunk_entity_relation_graph.edges = EDGES
+    rag.doc_status.counts = {"processed": 2}
+    assert await live.tick() is True and len(live.current.graph.entities) == 4 and len(uploads) == 2
 
     calls = []
 
@@ -478,15 +486,18 @@ async def test_provenance(tmp_path):
         {"type": t, "id": i}
         for t, i in [("block", "b1"), ("table", "t1"), ("table", "t2"), ("equation", "e1"), ("drawing", "d1"), ("list", "x")]
     ]
-    rag = FakeRAG()
-    rag.text_chunks.records = {"c1": {"sidecar": {"refs": refs}}}
-    chunk = await build_chunk({"chunk_id": "c1", "content": "text", "file_path": "doc.pdf"}, rag, corpus)
+    provenance = Provenance(corpus)
+    view = provenance.view("c1", {"content": "text", "file_path": "doc.pdf", "sidecar": {"refs": refs}})
+    assert provenance.view("c2", {"content": "", "file_path": "doc.pdf", "sidecar": {"refs": []}})["tables"] == []
+    assert view["images"] == [{"file": "__parsed__/doc.pdf.parsed/pic.png", "caption": "pic"}] and view["file_path"] == "doc.pdf"
+    chunk = render(json.loads(json.dumps(view)), "text", corpus)
     assert chunk["tables"] == [
         {"content": [1, 2], "caption": "tab", "footnotes": ["f"]},
         {"content": "plain", "caption": "", "footnotes": []},
     ]
     assert chunk["equations"] == [{"latex": "E=mc^2", "caption": "eq"}] and chunk["images"] == [{"image": "cG5n", "caption": "pic"}]
-    assert [box["type"] for box in chunk["coordinates"]] == ["block", "table", "drawing"]
+    assert [box["type"] for box in chunk["coordinates"]] == ["block", "table", "drawing"] and "file_path" not in chunk
+    assert provenance.relative("") == ""
 
     rows = [
         region(0),
@@ -499,66 +510,110 @@ async def test_provenance(tmp_path):
         region(7, "image", img_path=f"{IMAGES_DIR}/c.png"),
     ]
     corpus.add_layout("lay.pdf", jsonl(rows), {f"{IMAGES_DIR}/a.png": b"a", f"{IMAGES_DIR}/c.png": b"c"})
-    rag.text_chunks.records = {f"r{i}": {"chunk_order_index": i} for i in range(len(rows))}
-    built = [await build_chunk({"chunk_id": f"r{i}", "content": "t", "file_path": "lay.pdf"}, rag, corpus) for i in range(len(rows))]
-    assert [chunk["layout"] for chunk in built] == list(range(len(rows)))
+    views = [provenance.view(f"r{i}", {"content": "t", "file_path": "lay.pdf", "chunk_order_index": i}) for i in range(len(rows))]
+    built = [render(view, "shown", corpus) for view in views]
+    assert len(provenance.layouts) == 1 and [chunk["layout"] for chunk in built] == list(range(len(rows)))
     assert built[0]["coordinates"] == [{"page": 1, "type": "block", "bbox": [0.0, 0.0, 1.0, 1.0], "origin": "LEFTTOP"}]
+    assert built[0]["text"] == "shown" and views[0]["text"] == "t"
     assert built[1]["tables"] == [{"content": "cells", "caption": "", "footnotes": ["note"]}]
     assert built[2]["tables"] == [{"content": "", "caption": "", "footnotes": []}]
     assert built[3]["equations"] == [{"latex": "x=1", "caption": "eq"}] and built[4]["equations"] == [{"latex": "y=2", "caption": ""}]
     assert built[5]["images"] == [{"image": "YQ==", "caption": "fig"}] and built[6]["images"] == []
     assert built[7]["images"] == [{"image": "Yw==", "caption": ""}] and built[5]["coordinates"][0]["type"] == "drawing"
-    assert add_layout_row({"coordinates": [], "tables": []}, {"chunk_order_index": 0}, corpus.layout_dir("lay.pdf"))["layout"] == 0
 
 
-def test_lexical():
+def test_lexical(tmp_path):
     empty = Lexical([])
     assert empty.ranks("apple", 10) == {} and empty.scores("apple") == {}
+    empty.save(tmp_path / "empty")
+    assert not (tmp_path / "empty").exists() and Lexical.load(tmp_path / "empty", 0).scores("apple") == {}
     lexical = Lexical(["apple pie", "banana bread", "apple apple tart"])
     assert lexical.ranks("apple", 10) == {2: 0, 0: 1}
     scores = lexical.scores("apple")
     assert set(scores) == {0, 1, 2} and scores[1] == 0.0 and scores[2] > scores[0] > 0
+    lexical.save(tmp_path / "bm25")
+    loaded = Lexical.load(tmp_path / "bm25", 3)
+    assert loaded.ranks("apple", 10) == lexical.ranks("apple", 10) and loaded.scores("apple tart") == lexical.scores("apple tart")
 
 
-async def test_seeds(graph):
+async def test_seeds(graph, tmp_path):
     vdb = FakeVDB([{"entity_name": "cherry"}, {"entity_name": "ghost"}, {"entity_name": "banana"}, {"entity_name": "cherry"}])
-    search = SeedSearch(graph)
+    search = SeedSearch.build(graph)
     seeds = await search.search(vdb, "red fruit apple", [1.0, 0.0], 3)
     assert [seed.name for seed in seeds] == ["banana", "cherry", "apple"]
     assert vdb.queries == [("red fruit apple", 100, [1.0, 0.0])]
-    assert await SeedSearch(Graph([], [])).search(vdb, "q", [1.0], 3) == []
+    assert await SeedSearch.build(Graph([], [])).search(vdb, "q", [1.0], 3) == []
+    search.save(tmp_path)
+    loaded = SeedSearch.load(tmp_path, Graph(NODES, EDGES))
+    assert [seed.name for seed in await loaded.search(vdb, "red fruit apple", [1.0, 0.0], 3)] == ["banana", "cherry", "apple"]
 
 
-async def test_chunk_index(graph):
-    rag = FakeRAG()
-    rag.chunks_vdb.storage = {
-        "data": [{"__id__": "c1"}, {"__id__": "c2"}, {"__id__": "c9"}, {"__id__": "c3"}],
-        "matrix": np.array([[3.0, 4.0], [1.0, 0.0], [0.0, 1.0], [0.0, 2.0]], dtype=np.float32),
-    }
-    rag.text_chunks.records = {"c1": {"content": "apple pie", "file_path": "a.pdf"}, "c2": {"content": "banana", "file_path": "a.pdf"}}
-    index = await ChunkIndex.load(rag, graph)
+def test_chunk_index(tmp_path):
+    index = ChunkIndex.build(["c1", "c2"], np.array([[3.0, 4.0], [1.0, 0.0]], dtype=np.float32), ["apple pie", "banana"])
     assert index.ids == ["c1", "c2"] and np.allclose(index.vectors["c1"], [0.6, 0.8])
     assert set(index.bm25("apple")) == {"c1", "c2"}
-    empty = await ChunkIndex.load(FakeRAG(), graph)
-    assert empty.ids == [] and empty.vectors == {} and empty.bm25("apple") == {}
+    index.save(tmp_path)
+    loaded = ChunkIndex.load(tmp_path)
+    assert loaded.ids == index.ids and np.array_equal(loaded.matrix, index.matrix) and loaded.bm25("apple") == index.bm25("apple")
+    empty = ChunkIndex.build([], np.zeros((0, 2), dtype=np.float32), [])
+    assert empty.vectors == {} and empty.bm25("apple") == {}
+
+
+async def test_prepared(tmp_path, graph, monkeypatch):
+    corpus = Corpus(tmp_path / "corpus")
+    corpus.add_layout("a.pdf", jsonl([region(0), region(1), region(2)]), {})
+    rag = FakeRAG(working_dir=str(tmp_path / "index"))
+    rag.chunks_vdb.storage = {
+        "data": [{"__id__": "c1"}, {"__id__": "c2"}, {"__id__": "c9"}, {"__id__": "c4"}, {"__id__": "c3"}],
+        "matrix": np.array([[3.0, 4.0], [1.0, 0.0], [0.0, 1.0], [0.0, 2.0], [2.0, 0.0]], dtype=np.float32),
+    }
+    rag.text_chunks.records = {
+        "c1": {"content": "apple pie", "file_path": "a.pdf", "chunk_order_index": 0},
+        "c2": {"content": "banana", "file_path": "a.pdf", "chunk_order_index": 1},
+        "c9": {"content": "uncited", "file_path": "a.pdf", "chunk_order_index": 2},
+        "c3": {"content": "broken", "file_path": "a.pdf", "chunk_order_index": 99},
+    }
+    built = await Prepared.open(rag, corpus, graph)
+    folder = tmp_path / "index" / FOLDER
+    assert built.chunks.ids == ["c1", "c2", "c3"] and set(built.views) == {"c1", "c2", "c9"}
+    assert json.loads((folder / "graph.json").read_text()) == graph.payload()
+    assert json.loads((folder / "manifest.json").read_text()) == {"version": built.version, "chunks": ["c1", "c2", "c3", "c4", "c9"]}
+
+    monkeypatch.setattr(Prepared, "build", None)
+    loaded = await Prepared.open(rag, corpus, graph)
+    assert loaded.views == built.views and loaded.chunks.ids == built.chunks.ids and loaded.version == built.version
+    assert np.array_equal(loaded.chunks.matrix, built.chunks.matrix) and loaded.chunks.bm25("apple") == built.chunks.bm25("apple")
+    assert [entity.name for entity in loaded.seeds.entities] == [entity.name for entity in built.seeds.entities]
+    monkeypatch.undo()
+
+    other = Graph(NODES[:2], EDGES[:1])
+    rebuilt = await Prepared.open(rag, corpus, other)
+    assert rebuilt.version != built.version and list(rebuilt.graph.entities) == ["apple", "banana"]
+    assert json.loads((folder / "manifest.json").read_text())["version"] == rebuilt.version
+    empty = Prepared.empty()
+    assert empty.chunks.ids == [] and empty.views == {} and empty.graph.entities == {}
 
 
 def test_ranking(graph):
     assert rrf(["a", "b", "c"], [lambda c: c, lambda c: c], 2) == ["a", "b"]
-    index = ChunkIndex(
-        {"c1": np.array([1.0, 0.0]), "c2": np.array([0.0, 1.0]), "c3": np.array([0.6, 0.8])},
-        {"c1": {"content": "apple"}, "c2": {"content": "banana"}, "c3": {"content": "cherry"}},
-    )
+    index = ChunkIndex.build(["c1", "c2", "c3"], np.array([[1.0, 0.0], [0.0, 1.0], [0.6, 0.8]]), ["apple", "banana", "cherry"])
     walked = [(graph.entity("apple"), 0.9), (graph.relation("banana", "cherry"), 0.5), (graph.entity("date"), 1.0)]
     top = rank(walked, index, np.array([1.0, 0.0]), "apple", 10)
     assert top[0] == "c1" and set(top) == {"c1", "c2", "c3"}
     assert rank([], index, np.array([1.0, 0.0]), "apple", 10) == []
 
 
-def walker_transport(rows: list[dict], seen: list | None = None) -> httpx.MockTransport:
+def walker_transport(rows: list[dict], seen: list | None = None, missing: int = 0) -> httpx.MockTransport:
+    state = {"missing": missing}
+
     def handler(request: httpx.Request) -> httpx.Response:
         if seen is not None:
-            seen.append(json.loads(request.content))
+            seen.append((request.method, request.url.path, json.loads(request.content)))
+        if request.method == "PUT":
+            return httpx.Response(204)
+        if state["missing"]:
+            state["missing"] -= 1
+            return httpx.Response(404)
         return httpx.Response(200, json={"walked": rows})
 
     return httpx.MockTransport(handler)
@@ -567,11 +622,15 @@ def walker_transport(rows: list[dict], seen: list | None = None) -> httpx.MockTr
 async def test_walker_client(graph):
     seen: list = []
     rows = [{"entity": "apple", "p": 0.9}, {"relation": ["apple", "banana"], "p": 0.8}, {"entity": "ghost", "p": 0.1}]
-    client = WalkerClient("http://walker", walker_transport(rows, seen))
-    walked = await client.walk("q", graph, graph.payload(), [graph.entity("apple")])
+    client = WalkerClient("http://walker", walker_transport(rows, seen, missing=1))
+    prepared = Prepared(graph, ChunkIndex.build([], np.zeros((0, 2)), []), SeedSearch.build(graph), {}, {"version": "v1", "chunks": []})
+    walked = await client.walk("q", prepared, [graph.entity("apple")])
     assert walked == [(graph.entity("apple"), 0.9), (graph.relation("apple", "banana"), 0.8)]
-    assert seen[0]["seeds"] == ["apple"] and seen[0]["graph"] == graph.payload() and "seed" not in seen[0]
-    assert await client.walk("q", graph, graph.payload(), []) == []
+    assert [(method, path) for method, path, _ in seen] == [("POST", "/walk"), ("PUT", "/graphs/v1"), ("POST", "/walk")]
+    assert seen[0][2] == {"question": "q", "seeds": ["apple"], "graph": "v1"} and seen[1][2] == graph.payload()
+    assert await client.walk("q", prepared, []) == []
+    await client.publish("v2", {"entities": [], "relations": []})
+    assert seen[-1][:2] == ("PUT", "/graphs/v2")
     await client.close()
 
 
@@ -579,30 +638,38 @@ async def test_retriever_stock(tmp_path):
     corpus = Corpus(tmp_path / "corpus")
     corpus.add_layout("a.pdf", jsonl([region(0), region(1)]), {})
     rag = FakeRAG()
-    rag.text_chunks.records = {"x": {"chunk_order_index": 1}}
-    rag.result = {"data": {"chunks": [{"chunk_id": "x", "content": "t", "file_path": "a.pdf"}], "entities": [1], "relationships": [2]}}
+    rag.text_chunks.records = {"x": {"chunk_order_index": 1, "content": "stored", "file_path": "a.pdf"}}
+    hits = [{"chunk_id": "x", "content": "t", "file_path": "a.pdf"}, {"chunk_id": "y", "content": "u", "file_path": "a.pdf"}]
+    rag.result = {"data": {"chunks": hits, "entities": [1], "relationships": [2]}}
     retriever = Retriever(corpus, WalkerClient("http://walker", walker_transport([])))
-    result = await retriever.retrieve("q", rag, Graph([], []), "mix", 5)
-    assert result["documents"][0]["chunks"][0]["layout"] == 1 and result["keywords"] == {} and result["entities"] == [1]
+    prepared = Prepared.empty()
+    view = {"chunk_id": "y", "file_path": "a.pdf", "text": "u", "tables": [], "images": [], "equations": [], "coordinates": []}
+    prepared.views = {"y": view}
+    result = await retriever.retrieve("q", rag, prepared, "mix", 5)
+    chunks = result["documents"][0]["chunks"]
+    assert chunks[0]["layout"] == 1 and chunks[0]["text"] == "t" and chunks[1]["chunk_id"] == "y"
+    assert result["keywords"] == {} and result["entities"] == [1]
     rag.result = {"status": "failure", "message": "nothing"}
     with pytest.raises(app_module.HTTPException):
-        await retriever.retrieve("q", rag, Graph([], []), "naive", 5)
+        await retriever.retrieve("q", rag, prepared, "naive", 5)
 
 
 async def test_retriever_walk(tmp_path, graph):
     corpus = Corpus(tmp_path / "corpus")
     corpus.add_layout("a.pdf", jsonl([region(0), region(1), region(2)]), {})
-    rag = FakeRAG()
+    rag = FakeRAG(working_dir=str(tmp_path / "index"))
     rag.entities_vdb.hits = [{"entity_name": "apple"}]
     rag.chunks_vdb.storage = {"data": [{"__id__": "c1"}, {"__id__": "c3"}], "matrix": np.array([[3.0, 4.0], [1.0, 0.0]], dtype=np.float32)}
     rag.text_chunks.records = {
         "c1": {"content": "apple", "file_path": "a.pdf", "chunk_order_index": 1},
         "c3": {"content": "fruit", "file_path": "a.pdf", "chunk_order_index": 2},
     }
+    prepared = await Prepared.open(rag, corpus, graph)
     rows = [{"entity": "apple", "p": 0.9}, {"relation": ["apple", "banana"], "p": 0.7}, {"entity": "banana", "p": 0.7}]
     retriever = Retriever(corpus, WalkerClient("http://walker", walker_transport(rows)))
-    result = await retriever.retrieve("apple fruit", rag, graph, "walk", 1)
+    result = await retriever.retrieve("apple fruit", rag, prepared, "walk", 1)
     assert [chunk["chunk_id"] for chunk in result["documents"][0]["chunks"]] == ["c1"]
+    assert result["documents"][0]["chunks"][0]["text"] == "apple" and result["documents"][0]["name"] == "a.pdf"
     assert result["entities"] == [
         {"entity_name": "apple", "description": "a red fruit grows on trees"},
         {"entity_name": "banana", "description": "a yellow fruit"},
@@ -610,12 +677,6 @@ async def test_retriever_walk(tmp_path, graph):
     assert result["relationships"] == [{"src_id": "apple", "tgt_id": "banana", "keywords": "fruit", "description": "both fruit"}]
     assert result["walk"]["seeds"] == ["apple", "banana"] and result["walk"]["items"][1] == {"item": "apple -- banana", "p": 0.7}
     assert np.allclose(rag.entities_vdb.queries[0][2], [0.6, 0.8])
-    first = retriever.index
-    await retriever.retrieve("apple", rag, graph, "walk", 1)
-    assert retriever.index is first and isinstance(first, WalkIndex)
-    other = Graph(NODES, EDGES)
-    await retriever.retrieve("apple", rag, other, "walk", 1)
-    assert retriever.index is not first and retriever.index.graph is other
 
 
 def test_model(monkeypatch):
@@ -654,18 +715,25 @@ def test_service(monkeypatch, graph, tmp_path):
     monkeypatch.setenv("WALKER_REVISION", "abc")
     downloads = []
     monkeypatch.setattr(service_module, "hf_hub_download", lambda *args, **kwargs: downloads.append((args, kwargs)) or "walker.pt")
+    monkeypatch.setattr(service_module, "GRAPHS", 2)
     apple, banana = graph.entity("apple"), graph.entity("banana")
     scores = {apple.text(): 1.0, Hop(graph.relation("apple", "banana"), banana).text(): 2.0}
     monkeypatch.setattr(service_module, "load_model", lambda checkpoint, device: ScoreModel(scores) if checkpoint == "walker.pt" else None)
     with TestClient(service_module.create_app()) as client:
         assert client.get("/health").status_code == 200
-        reply = client.post("/walk", json={"question": "q", "seeds": ["apple", "ghost"], "graph": graph.payload()})
-        walked = reply.json()["walked"]
+        request = {"question": "q", "seeds": ["apple", "ghost"], "graph": "v1"}
+        assert client.post("/walk", json=request).status_code == 404
+        assert client.put("/graphs/v1", json=graph.payload()).status_code == 204
+        walked = client.post("/walk", json=request).json()["walked"]
         names = [row.get("entity") or tuple(row["relation"]) for row in walked]
         assert names == ["apple", ("apple", "banana"), "banana", ("apple", "date"), "date"]
         assert walked[0]["p"] == pytest.approx(torch.sigmoid(torch.tensor(1.0)).item())
         broken = {"entities": [{"name": "apple"}], "relations": []}
-        assert client.post("/walk", json={"question": "q", "seeds": ["apple"], "graph": broken}).status_code == 422
+        assert client.put("/graphs/v9", json=broken).status_code == 422
+        assert client.put("/graphs/v2", json=graph.payload()).status_code == 204
+        assert client.put("/graphs/v3", json=graph.payload()).status_code == 204
+        assert client.post("/walk", json=request).status_code == 404
+        assert client.post("/walk", json=request | {"graph": "v3"}).status_code == 200
     assert downloads == [(("user/walker", "walker.pt"), {"revision": "abc"})]
 
 
@@ -792,13 +860,18 @@ def test_app_clear_backup_restore(server, monkeypatch):
         assert client.post("/backup").status_code == 409
         assert client.post("/restore", files={"file": ("b.tar", b"x")}).status_code == 409
         rag.doc_status.counts = {}
+        stale = server.tmp / "index" / FOLDER / "stale.json"
+        stale.write_text("{}")
         assert client.post("/clear").status_code == 204
-        assert rag.text_chunks.dropped == 1 and not (server.tmp / "data" / "old.pdf").exists()
+        assert rag.text_chunks.dropped == 1 and not (server.tmp / "data" / "old.pdf").exists() and not stale.exists()
+        assert json.loads((server.tmp / "index" / FOLDER / "manifest.json").read_text())["chunks"] == []
         (server.tmp / "data" / "keep.pdf").write_bytes(b"pdf")
         (server.tmp / "index").mkdir(exist_ok=True)
         reply = client.post("/backup")
         assert reply.status_code == 200 and reply.headers["content-type"] == "application/x-tar" and rag.text_chunks.flushed == 1
         backup = reply.content
+        with tarfile.open(fileobj=io.BytesIO(backup)) as tar:
+            assert f"index/{FOLDER}/manifest.json" in tar.getnames()
         monkeypatch.setattr(app_module, "write_backup", lambda *args: (_ for _ in ()).throw(OSError("disk full")))
         assert client.post("/backup").status_code == 500
         assert client.post("/restore", files={"file": ("b.tar", b"junk" * 200)}).status_code == 400

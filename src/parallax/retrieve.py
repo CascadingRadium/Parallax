@@ -6,69 +6,55 @@ import numpy as np
 from fastapi import HTTPException
 from lightrag import LightRAG, QueryParam
 
-from parallax.chunks import ChunkIndex
 from parallax.corpus import Corpus
-from parallax.graph import Graph
 from parallax.items import Entity, Relation
-from parallax.provenance import build_chunk
+from parallax.prepared import Prepared
+from parallax.provenance import Provenance, render
 from parallax.ranking import rank
-from parallax.seeds import SeedSearch
 from parallax.walker.client import WalkerClient
 
 Mode = Literal["mix", "naive", "hybrid", "walk"]
 WALK_SEEDS = 3
 
 
-class WalkIndex:
-    def __init__(self, graph: Graph, chunks: ChunkIndex) -> None:
-        self.graph = graph
-        self.chunks = chunks
-        self.seeds = SeedSearch(graph)
-        self.payload = graph.payload()
-
-
 class Retriever:
     def __init__(self, corpus: Corpus, walker: WalkerClient) -> None:
         self.corpus = corpus
         self.walker = walker
-        self.index: WalkIndex | None = None
 
-    async def retrieve(self, question: str, rag: LightRAG, graph: Graph, mode: Mode, top_k: int) -> dict:
+    async def retrieve(self, question: str, rag: LightRAG, prepared: Prepared, mode: Mode, top_k: int) -> dict:
         if mode == "walk":
-            return await self.walk(question, rag, graph, top_k)
+            return await self.walk(question, rag, prepared, top_k)
         result = await rag.aquery_data(question, QueryParam(mode=mode, enable_rerank=False, chunk_top_k=top_k))
         if result.get("status") == "failure":
             raise HTTPException(500, result.get("message"))
         data = result["data"]
         keywords = result.get("metadata", {}).get("keywords", {})
-        documents = await self.documents(data["chunks"], rag)
+        documents = await self.documents(data["chunks"], rag, prepared)
         return {"documents": documents, "entities": data["entities"], "relationships": data["relationships"], "keywords": keywords}
 
-    async def walk(self, question: str, rag: LightRAG, graph: Graph, top_k: int) -> dict:
-        index = await self.index_for(rag, graph)
+    async def walk(self, question: str, rag: LightRAG, prepared: Prepared, top_k: int) -> dict:
         raw = np.asarray((await rag.embedding_func([question]))[0], dtype=np.float32)
         vector = raw / np.linalg.norm(raw)
-        seeds = await index.seeds.search(rag.entities_vdb, question, vector.tolist(), WALK_SEEDS)
-        walked = await self.walker.walk(question, graph, index.payload, seeds)
-        top = rank(walked, index.chunks, vector, question, top_k)
-        hits = [{"chunk_id": chunk, **index.chunks.records[chunk]} for chunk in top]
+        seeds = await prepared.seeds.search(rag.entities_vdb, question, vector.tolist(), WALK_SEEDS)
+        walked = await self.walker.walk(question, prepared, seeds)
+        top = rank(walked, prepared.chunks, vector, question, top_k)
         return {
-            "documents": await self.documents(hits, rag),
+            "documents": await self.documents([{"chunk_id": chunk} for chunk in top], rag, prepared),
             "entities": [entity_row(item) for item, _ in walked if isinstance(item, Entity)],
             "relationships": [relation_row(item) for item, _ in walked if isinstance(item, Relation)],
             "walk": {"seeds": [seed.name for seed in seeds], "items": [{"item": str(item), "p": p} for item, p in walked]},
         }
 
-    async def index_for(self, rag: LightRAG, graph: Graph) -> WalkIndex:
-        if self.index is None or self.index.graph is not graph:
-            self.index = WalkIndex(graph, await ChunkIndex.load(rag, graph))
-        return self.index
-
-    async def documents(self, hits: list[dict], rag: LightRAG) -> list[dict]:
+    async def documents(self, hits: list[dict], rag: LightRAG, prepared: Prepared) -> list[dict]:
         grouped: dict[str, list[dict]] = {}
         for hit in hits:
-            grouped.setdefault(hit["file_path"], []).append(await build_chunk(hit, rag, self.corpus))
+            view = prepared.views.get(hit["chunk_id"]) or await self.view(hit["chunk_id"], rag)
+            grouped.setdefault(view["file_path"], []).append(render(view, hit.get("content", view["text"]), self.corpus))
         return [{"name": name, "chunks": chunks} for name, chunks in grouped.items()]
+
+    async def view(self, chunk: str, rag: LightRAG) -> dict:
+        return Provenance(self.corpus).view(chunk, await rag.text_chunks.get_by_id(chunk))
 
 
 def entity_row(entity: Entity) -> dict:

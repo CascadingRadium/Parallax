@@ -17,9 +17,9 @@ from parallax.backup import CORPUS_DIR, INDEX_DIR, backup_name, read_chunks, unp
 from parallax.config import config
 from parallax.corpus import Corpus
 from parallax.generate import generate
-from parallax.graph import LiveGraph
 from parallax.ingest import IngestQueue
 from parallax.layout import CHUNK_SEPARATOR, chunk_text, dump_layout, read_layout_tar
+from parallax.live import LiveIndex
 from parallax.rag import build_rag, language_model, storages
 from parallax.retrieve import Mode, Retriever
 from parallax.walker.client import WalkerClient
@@ -39,14 +39,14 @@ def create_app() -> FastAPI:
     rag = build_rag(config, llm)
     walker = WalkerClient(config.walker_endpoint)
     retriever = Retriever(corpus, walker)
-    graph = LiveGraph(lambda: rag.chunk_entity_relation_graph, lambda: rag.doc_status.get_status_counts(), config.graph_refresh_seconds)
+    live = LiveIndex(lambda: rag, corpus, walker, config.graph_refresh_seconds)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         await rag.initialize_storages()
-        await graph.refresh()
-        ingesting = asyncio.create_task(queue.run(lambda: rag, graph))
-        watching = asyncio.create_task(graph.watch())
+        await live.refresh()
+        ingesting = asyncio.create_task(queue.run(lambda: rag, live))
+        watching = asyncio.create_task(live.watch())
         yield
         watching.cancel()
         ingesting.cancel()
@@ -109,7 +109,8 @@ def create_app() -> FastAPI:
             raise HTTPException(409, "ingest in progress")
         await asyncio.gather(*(storage.drop() for storage in storages(rag)))
         corpus.clear()
-        await graph.refresh()
+        shutil.rmtree(live.folder(), ignore_errors=True)
+        await live.refresh()
 
     @app.post("/backup")
     async def backup() -> StreamingResponse:
@@ -145,7 +146,7 @@ def create_app() -> FastAPI:
             finally:
                 rag = build_rag(config, llm)
                 await rag.initialize_storages()
-                await graph.refresh()
+                await live.refresh()
 
     @app.get("/metrics")
     async def metrics() -> dict[str, int]:
@@ -153,11 +154,11 @@ def create_app() -> FastAPI:
 
     @app.post("/retrieve")
     async def search(body: Question) -> dict:
-        return await retriever.retrieve(body.question, rag, graph.current, body.mode, body.top_k)
+        return await retriever.retrieve(body.question, rag, live.current, body.mode, body.top_k)
 
     @app.post("/chat")
     async def chat(body: Question) -> dict:
-        retrieval = await retriever.retrieve(body.question, rag, graph.current, body.mode, body.top_k)
+        retrieval = await retriever.retrieve(body.question, rag, live.current, body.mode, body.top_k)
         return await generate(body.question, retrieval, llm)
 
     return app
