@@ -17,17 +17,20 @@ from parallax.provenance import Provenance
 from parallax.seeds import SeedSearch
 
 FOLDER = "parallax"
+FORMAT = 2
 VIEW_ERRORS = (OSError, KeyError, IndexError, ValueError)
 
 log = logging.getLogger(__name__)
 
 
 class Prepared:
-    def __init__(self, graph: Graph, chunks: ChunkIndex, seeds: SeedSearch, views: dict[str, dict], stamp: dict) -> None:
+    def __init__(self, graph: Graph, chunks: ChunkIndex, seeds: SeedSearch, views: dict[str, dict], corpus: Lexical, stamp: dict) -> None:
         self.graph = graph
         self.chunks = chunks
         self.seeds = seeds
         self.views = views
+        self.corpus = corpus
+        self.corpus_ids = list(views)
         self.stamp = stamp
         self.payload = graph.payload()
         self.version = stamp["version"]
@@ -35,8 +38,8 @@ class Prepared:
     @classmethod
     def empty(cls) -> Prepared:
         graph = Graph([], [])
-        stamp = {"version": version_of(graph.payload()), "chunks": []}
-        return cls(graph, ChunkIndex([], np.zeros((0, 0), dtype=np.float32), Lexical([])), SeedSearch.build(graph), {}, stamp)
+        stamp = {"format": FORMAT, "version": version_of(graph.payload()), "chunks": []}
+        return cls(graph, ChunkIndex([], np.zeros((0, 0), dtype=np.float32), Lexical([])), SeedSearch.build(graph), {}, Lexical([]), stamp)
 
     @classmethod
     async def open(cls, rag: LightRAG, corpus: Corpus, graph: Graph) -> Prepared:
@@ -44,7 +47,7 @@ class Prepared:
         storage = await rag.chunks_vdb.client_storage
         ids = [row["__id__"] for row in storage["data"]]
         matrix = np.array(storage["matrix"], dtype=np.float32)
-        stamp = {"version": version_of(graph.payload()), "chunks": sorted(ids)}
+        stamp = {"format": FORMAT, "version": version_of(graph.payload()), "chunks": sorted(ids)}
         manifest = folder / "manifest.json"
         if manifest.is_file() and json.loads(manifest.read_text()) == stamp:
             return cls.load(folder, graph, stamp)
@@ -66,12 +69,14 @@ class Prepared:
         cited = {chunk for item in [*graph.entities.values(), *graph.relations.values()] for chunk in item.chunks}
         keep = [index for index, (chunk, record) in enumerate(zip(ids, records, strict=True)) if chunk in cited and record]
         chunks = ChunkIndex.build([ids[index] for index in keep], matrix[keep], [records[index]["content"] for index in keep])
-        return cls(graph, chunks, SeedSearch.build(graph), views, stamp)
+        corpus = Lexical([view["text"] for view in views.values()])
+        return cls(graph, chunks, SeedSearch.build(graph), views, corpus, stamp)
 
     @classmethod
     def load(cls, folder: Path, graph: Graph, stamp: dict) -> Prepared:
         views = json.loads((folder / "views.json").read_text())
-        return cls(graph, ChunkIndex.load(folder), SeedSearch.load(folder, graph), views, stamp)
+        corpus = Lexical.load(folder / "corpus_bm25", len(views))
+        return cls(graph, ChunkIndex.load(folder), SeedSearch.load(folder, graph), views, corpus, stamp)
 
     def save(self, folder: Path) -> None:
         shutil.rmtree(folder, ignore_errors=True)
@@ -80,6 +85,7 @@ class Prepared:
         (folder / "views.json").write_text(json.dumps(self.views, ensure_ascii=False))
         self.chunks.save(folder)
         self.seeds.save(folder)
+        self.corpus.save(folder / "corpus_bm25")
         (folder / "manifest.json").write_text(json.dumps(self.stamp))
 
 

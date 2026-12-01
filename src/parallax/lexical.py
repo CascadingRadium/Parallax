@@ -31,6 +31,13 @@ class Lexical:
         found, scores = self.retriever.retrieve(tokens, k=min(limit, self.size), show_progress=False)
         return {int(index): rank for rank, (index, score) in enumerate(zip(found[0], scores[0], strict=True)) if score > 0}
 
+    def top(self, query: str, limit: int) -> list[int]:
+        if not self.size:
+            return []
+        tokens = bm25s.tokenize([query], stopwords="en", show_progress=False)
+        found, scores = self.retriever.retrieve(tokens, k=min(limit, self.size), show_progress=False)
+        return [int(index) for index, score in zip(found[0], scores[0], strict=True) if score > 0]
+
     def scores(self, query: str) -> dict[int, float]:
         if not self.size:
             return {}

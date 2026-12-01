@@ -13,7 +13,7 @@ from parallax.provenance import Provenance, render
 from parallax.ranking import rank
 from parallax.walker.client import WalkerClient
 
-Mode = Literal["mix", "naive", "hybrid", "walk"]
+Mode = Literal["mix", "naive", "hybrid", "walk", "bm25"]
 WALK_SEEDS = 3
 
 
@@ -25,6 +25,8 @@ class Retriever:
     async def retrieve(self, question: str, rag: LightRAG, prepared: Prepared, mode: Mode, top_k: int) -> dict:
         if mode == "walk":
             return await self.walk(question, rag, prepared, top_k)
+        if mode == "bm25":
+            return await self.bm25(question, rag, prepared, top_k)
         result = await rag.aquery_data(question, QueryParam(mode=mode, enable_rerank=False, chunk_top_k=top_k))
         if result.get("status") == "failure":
             raise HTTPException(500, result.get("message"))
@@ -45,6 +47,10 @@ class Retriever:
             "relationships": [relation_row(item) for item, _ in walked if isinstance(item, Relation)],
             "walk": {"seeds": [seed.name for seed in seeds], "items": [{"item": str(item), "p": p} for item, p in walked]},
         }
+
+    async def bm25(self, question: str, rag: LightRAG, prepared: Prepared, top_k: int) -> dict:
+        hits = [{"chunk_id": prepared.corpus_ids[index]} for index in prepared.corpus.top(question, top_k)]
+        return {"documents": await self.documents(hits, rag, prepared), "entities": [], "relationships": []}
 
     async def documents(self, hits: list[dict], rag: LightRAG, prepared: Prepared) -> list[dict]:
         grouped: dict[str, list[dict]] = {}

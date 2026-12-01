@@ -529,6 +529,7 @@ def test_lexical(tmp_path):
     assert not (tmp_path / "empty").exists() and Lexical.load(tmp_path / "empty", 0).scores("apple") == {}
     lexical = Lexical(["apple pie", "banana bread", "apple apple tart"])
     assert lexical.ranks("apple", 10) == {2: 0, 0: 1}
+    assert lexical.top("apple", 10) == [2, 0] and lexical.top("apple", 1) == [2] and empty.top("apple", 5) == []
     scores = lexical.scores("apple")
     assert set(scores) == {0, 1, 2} and scores[1] == 0.0 and scores[2] > scores[0] > 0
     lexical.save(tmp_path / "bm25")
@@ -577,11 +578,14 @@ async def test_prepared(tmp_path, graph, monkeypatch):
     folder = tmp_path / "index" / FOLDER
     assert built.chunks.ids == ["c1", "c2", "c3"] and set(built.views) == {"c1", "c2", "c9"}
     assert json.loads((folder / "graph.json").read_text()) == graph.payload()
-    assert json.loads((folder / "manifest.json").read_text()) == {"version": built.version, "chunks": ["c1", "c2", "c3", "c4", "c9"]}
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert manifest == {"format": 2, "version": built.version, "chunks": ["c1", "c2", "c3", "c4", "c9"]}
+    assert built.corpus_ids == ["c1", "c2", "c9"] and [built.corpus_ids[i] for i in built.corpus.top("uncited banana", 5)] == ["c9", "c2"]
 
     monkeypatch.setattr(Prepared, "build", None)
     loaded = await Prepared.open(rag, corpus, graph)
     assert loaded.views == built.views and loaded.chunks.ids == built.chunks.ids and loaded.version == built.version
+    assert loaded.corpus_ids == built.corpus_ids and loaded.corpus.top("uncited banana", 5) == built.corpus.top("uncited banana", 5)
     assert np.array_equal(loaded.chunks.matrix, built.chunks.matrix) and loaded.chunks.bm25("apple") == built.chunks.bm25("apple")
     assert [entity.name for entity in loaded.seeds.entities] == [entity.name for entity in built.seeds.entities]
     monkeypatch.undo()
@@ -623,7 +627,8 @@ async def test_walker_client(graph):
     seen: list = []
     rows = [{"entity": "apple", "p": 0.9}, {"relation": ["apple", "banana"], "p": 0.8}, {"entity": "ghost", "p": 0.1}]
     client = WalkerClient("http://walker", walker_transport(rows, seen, missing=1))
-    prepared = Prepared(graph, ChunkIndex.build([], np.zeros((0, 2)), []), SeedSearch.build(graph), {}, {"version": "v1", "chunks": []})
+    stamp = {"version": "v1", "chunks": []}
+    prepared = Prepared(graph, ChunkIndex.build([], np.zeros((0, 2)), []), SeedSearch.build(graph), {}, Lexical([]), stamp)
     walked = await client.walk("q", prepared, [graph.entity("apple")])
     assert walked == [(graph.entity("apple"), 0.9), (graph.relation("apple", "banana"), 0.8)]
     assert [(method, path) for method, path, _ in seen] == [("POST", "/walk"), ("PUT", "/graphs/v1"), ("POST", "/walk")]
@@ -652,6 +657,10 @@ async def test_retriever_stock(tmp_path):
     rag.result = {"status": "failure", "message": "nothing"}
     with pytest.raises(app_module.HTTPException):
         await retriever.retrieve("q", rag, prepared, "naive", 5)
+    prepared.corpus_ids, prepared.corpus = ["y"], Lexical(["u apple"])
+    lexical = await retriever.retrieve("apple", rag, prepared, "bm25", 5)
+    assert lexical == {"documents": [{"name": "a.pdf", "chunks": [render(view, "u", corpus)]}], "entities": [], "relationships": []}
+    assert (await retriever.retrieve("pear", rag, prepared, "bm25", 5))["documents"] == []
 
 
 async def test_retriever_walk(tmp_path, graph):
