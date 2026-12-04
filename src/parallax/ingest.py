@@ -22,20 +22,29 @@ class IngestQueue:
         self.pending.set()
 
     async def run(self, rag: Callable[[], LightRAG], live: LiveIndex) -> None:
+        delay = 0.1
+        processed = False
         while True:
             try:
-                await rag().apipeline_process_enqueue_documents()
-                await merge_split_entities(rag())
+                if not processed:
+                    self.pending.clear()
+                    await rag().apipeline_process_enqueue_documents()
+                    await merge_split_entities(rag())
+                    processed = True
                 await live.refresh()
             except Exception:
                 log.exception("ingest failed")
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 5.0)
+                continue
+            delay = 0.1
+            processed = False
             if not self.pending.is_set():
                 self.settled.set()
             await self.pending.wait()
-            self.pending.clear()
 
-    def metrics(self, counts: dict[str, int]) -> dict[str, int]:
-        if not self.settled.is_set():
-            return {"searchable": 0, "failed": 0, "ingesting": max(sum(counts.values()), 1)}
-        searchable, failed = counts.get("processed", 0), counts.get("failed", 0)
-        return {"searchable": searchable, "failed": failed, "ingesting": sum(counts.values()) - searchable - failed}
+    def metrics(self, counts: dict[str, int], published: dict[str, int]) -> dict[str, int]:
+        searchable = min(counts.get("processed", 0), published.get("processed", 0))
+        failed = counts.get("failed", 0)
+        ingesting = max(sum(counts.values()) - searchable - failed, int(not self.settled.is_set()))
+        return {"searchable": searchable, "failed": failed, "ingesting": ingesting}

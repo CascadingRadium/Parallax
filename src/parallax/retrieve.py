@@ -6,6 +6,7 @@ import numpy as np
 from fastapi import HTTPException
 from lightrag import LightRAG, QueryParam
 
+from parallax.chunks import normalize
 from parallax.corpus import Corpus
 from parallax.items import Entity, Relation
 from parallax.prepared import Prepared
@@ -37,8 +38,9 @@ class Retriever:
 
     async def walk(self, question: str, rag: LightRAG, prepared: Prepared, top_k: int) -> dict:
         raw = np.asarray((await rag.embedding_func([question]))[0], dtype=np.float32)
-        vector = raw / np.linalg.norm(raw)
-        seeds = await prepared.seeds.search(rag.entities_vdb, question, vector.tolist(), WALK_SEEDS)
+        normalized = normalize(raw)
+        vector = normalized if normalized.any() else None
+        seeds = await prepared.seeds.search(rag.entities_vdb, question, vector.tolist() if vector is not None else None, WALK_SEEDS)
         walked, events = await self.walker.walk(question, prepared, seeds)
         top = rank(events, prepared.chunks, vector, question, top_k)
         return {

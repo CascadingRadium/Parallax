@@ -17,7 +17,7 @@ from parallax.provenance import Provenance
 from parallax.seeds import SeedSearch
 
 FOLDER = "parallax"
-FORMAT = 2
+FORMAT = 3
 VIEW_ERRORS = (OSError, KeyError, IndexError, ValueError)
 
 log = logging.getLogger(__name__)

@@ -34,11 +34,12 @@ class SeedSearch:
         (folder / "entity_names.json").write_text(json.dumps([entity.name for entity in self.entities]))
         self.lexical.save(folder / "entity_bm25")
 
-    async def search(self, vdb: BaseVectorStorage, question: str, vector: list[float], count: int) -> list[Entity]:
+    async def search(self, vdb: BaseVectorStorage, question: str, vector: list[float] | None, count: int) -> list[Entity]:
         if not self.entities:
             return []
         dense: dict[Entity, int] = {}
-        for hit in await vdb.query(question, top_k=DEPTH, query_embedding=vector):
+        hits = [] if vector is None else await vdb.query(question, top_k=DEPTH, query_embedding=vector)
+        for hit in hits:
             entity = self.graph.entity(hit["entity_name"])
             if entity is not None:
                 dense.setdefault(entity, len(dense))

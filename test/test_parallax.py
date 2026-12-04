@@ -29,6 +29,7 @@ from parallax.config import Config
 from parallax.corpus import Corpus
 from parallax.generate import clean, generate, generator_prompt
 from parallax.graph import Graph, describe, unmerge
+from parallax.ingest import IngestQueue
 from parallax.items import Entity, Hop, Relation
 from parallax.layout import IMAGES_DIR, chunk_text, dump_layout, parse_layout, read_layout_tar
 from parallax.lexical import Lexical
@@ -545,6 +546,8 @@ async def test_seeds(graph, tmp_path):
     seeds = await search.search(vdb, "red fruit apple", [1.0, 0.0], 3)
     assert [seed.name for seed in seeds] == ["banana", "cherry", "apple"]
     assert vdb.queries == [("red fruit apple", 100, [1.0, 0.0])]
+    lexical = await search.search(vdb, "red fruit apple", None, 3)
+    assert lexical[0].name == "apple" and len(vdb.queries) == 1
     assert await SeedSearch.build(Graph([], [])).search(vdb, "q", [1.0], 3) == []
     search.save(tmp_path)
     loaded = SeedSearch.load(tmp_path, Graph(NODES, EDGES))
@@ -560,6 +563,9 @@ def test_chunk_index(tmp_path):
     assert loaded.ids == index.ids and np.array_equal(loaded.matrix, index.matrix) and loaded.bm25("apple") == index.bm25("apple")
     empty = ChunkIndex.build([], np.zeros((0, 2), dtype=np.float32), [])
     assert empty.vectors == {} and empty.bm25("apple") == {}
+    invalid = ChunkIndex.build(["zero", "nan"], np.array([[0.0, 0.0], [np.nan, 1.0]]), ["apple", "banana"])
+    np.testing.assert_array_equal(invalid.matrix, np.zeros((2, 2)))
+    assert invalid.bm25("apple")["zero"] > 0
 
 
 async def test_prepared(tmp_path, graph, monkeypatch):
@@ -581,7 +587,7 @@ async def test_prepared(tmp_path, graph, monkeypatch):
     assert built.chunks.ids == ["c1", "c2", "c3"] and set(built.views) == {"c1", "c2", "c9"}
     assert json.loads((folder / "graph.json").read_text()) == graph.payload()
     manifest = json.loads((folder / "manifest.json").read_text())
-    assert manifest == {"format": 2, "version": built.version, "chunks": ["c1", "c2", "c3", "c4", "c9"]}
+    assert manifest == {"format": 3, "version": built.version, "chunks": ["c1", "c2", "c3", "c4", "c9"]}
     assert built.corpus_ids == ["c1", "c2", "c9"] and [built.corpus_ids[i] for i in built.corpus.top("uncited banana", 5)] == ["c9", "c2"]
 
     monkeypatch.setattr(Prepared, "build", None)
@@ -610,6 +616,8 @@ def test_ranking(graph):
     top = rank(events, index, np.array([1.0, 0.0]), "apple", 10)
     assert top[0] == "c1" and set(top) == {"c1", "c2", "c3"}
     assert rank([], index, np.array([1.0, 0.0]), "apple", 10) == []
+    index.vectors["c1"] = np.zeros(2)
+    assert set(rank(events, index, np.array([1.0, 0.0]), "apple", 10)) == {"c1", "c2", "c3"}
 
 
 def walker_transport(events: list[dict], seen: list | None = None, missing: int = 0) -> httpx.MockTransport:
@@ -698,6 +706,14 @@ async def test_retriever_walk(tmp_path, graph):
     assert result["relationships"] == [{"src_id": "apple", "tgt_id": "banana", "keywords": "fruit", "description": "both fruit"}]
     assert result["walk"]["seeds"] == ["apple", "banana"] and result["walk"]["items"][1] == {"item": "apple -- banana", "p": 0.7}
     assert np.allclose(rag.entities_vdb.queries[0][2], [0.6, 0.8])
+
+    async def invalid_embedding(texts):
+        return [[np.nan, 0.0]]
+
+    rag.embedding_func = invalid_embedding
+    fallback = await retriever.retrieve("apple fruit", rag, prepared, "walk", 1)
+    assert fallback["documents"][0]["chunks"][0]["chunk_id"] == "c1"
+    assert len(rag.entities_vdb.queries) == 1
 
 
 def test_model(monkeypatch):
@@ -793,7 +809,7 @@ def server(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rag_module, "openai_complete_if_cache", llm)
     FakeRAG.instances.clear()
-    return SimpleNamespace(status=status, tmp=tmp_path)
+    return SimpleNamespace(status=status, tmp=tmp_path, async_client=real)
 
 
 def settle(client: TestClient) -> None:
@@ -810,6 +826,8 @@ def test_app_health_and_metrics(server):
     with TestClient(app) as client:
         assert client.get("/metrics").json() == {"searchable": 0, "failed": 0, "ingesting": 1}
         assert client.post("/ingest", files={"file": ("x.pdf", b"%PDF-1", "application/pdf")}).status_code == 201
+        rag.doc_status.counts = {"processed": 2, "failed": 1}
+        assert client.get("/metrics").json() == {"searchable": 0, "failed": 1, "ingesting": 2}
         rag.gate.set()
         settle(client)
         assert rag.processed == 2
@@ -832,6 +850,7 @@ def test_app_ingest(server):
         assert client.post("/ingest", files={"file": pdf, "extra": ("x", b"x")}).status_code == 400
         assert client.post("/ingest", files={"file": ("", b"%PDF-1", "application/pdf")}).status_code in (400, 422)
         assert client.post("/ingest", files={"file": ("a.txt", b"%PDF-1", "text/plain")}).status_code == 415
+        assert client.post("/ingest", files={"file": ("nested/a.pdf", b"%PDF-1", "application/pdf")}).status_code == 400
         assert client.post("/ingest", files={"file": ("b.pdf", b"nope", "application/pdf")}).status_code == 415
         rag.doc_status.names = {"dup.pdf"}
         assert client.post("/ingest", files={"file": ("dup.pdf", b"%PDF-1", "application/pdf")}).status_code == 409
@@ -849,6 +868,75 @@ def test_app_ingest(server):
         text, options = rag.enqueued[1]
         assert text == f"hello{app_module.CHUNK_SEPARATOR}world" and options["chunk_options"]["fixed_token"]["chunk_token_size"] == 512
         assert rag.processed >= 3
+
+
+def test_ingest_enqueue_failure_rolls_back(server, monkeypatch):
+    app = app_module.create_app()
+    rag = FakeRAG.instances[0]
+    original = rag.apipeline_enqueue_documents
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("enqueue failed")
+
+    async def fail_after_recording(*args, **kwargs):
+        rag.doc_status.names.add("partial.pdf")
+        raise RuntimeError("enqueue partially committed")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        settle(client)
+        monkeypatch.setattr(rag, "apipeline_enqueue_documents", fail)
+        files = {
+            "file": ("retry.pdf", b"%PDF-1.7", "application/pdf"),
+            "layout": ("layout.tar", tar_bytes([("rows.jsonl", jsonl([region(0)]))]), "application/x-tar"),
+        }
+        assert client.post("/ingest", files=files).status_code == 500
+        assert list((server.tmp / "data").iterdir()) == []
+        prior = Corpus(server.tmp / "data")
+        prior.add("retry.pdf", b"%PDF-old")
+        prior.add_layout("retry.pdf", b"old layout", {})
+        assert client.post("/ingest", files=files).status_code == 500
+        assert (prior.root / "retry.pdf").read_bytes() == b"%PDF-old"
+        assert (prior.layout_dir("retry.pdf") / "layout.jsonl").read_bytes() == b"old layout"
+        monkeypatch.setattr(rag, "apipeline_enqueue_documents", original)
+        assert client.post("/ingest", files=files).status_code == 201
+        monkeypatch.setattr(rag, "apipeline_enqueue_documents", fail_after_recording)
+        partial = {"file": ("partial.pdf", b"%PDF-1.7", "application/pdf")}
+        assert client.post("/ingest", files=partial).status_code == 500
+        assert (prior.root / "partial.pdf").read_bytes() == b"%PDF-1.7"
+        assert client.post("/ingest", files=partial).status_code == 409
+
+
+async def test_ingest_readiness_waits_for_refresh(tmp_path):
+    queue = IngestQueue()
+    rag = FakeRAG(working_dir=str(tmp_path))
+    attempted = asyncio.Event()
+    retrying = asyncio.Event()
+    recovered = asyncio.Event()
+    published = {"processed": 1}
+    counts = {"processed": 2}
+
+    async def refresh():
+        if not attempted.is_set():
+            attempted.set()
+            raise OSError("refresh failed")
+        retrying.set()
+        await recovered.wait()
+        published.update(counts)
+
+    worker = asyncio.create_task(queue.run(lambda: rag, SimpleNamespace(refresh=refresh)))
+    try:
+        await asyncio.wait_for(attempted.wait(), timeout=2)
+        assert queue.metrics(counts, published) == {"searchable": 1, "failed": 0, "ingesting": 1}
+        queue.submit()
+        await asyncio.wait_for(retrying.wait(), timeout=2)
+        assert rag.processed == 1
+        recovered.set()
+        await asyncio.wait_for(queue.settled.wait(), timeout=2)
+        assert queue.metrics(counts, published) == {"searchable": 2, "failed": 0, "ingesting": 0}
+        assert rag.processed == 2
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
 
 
 def test_app_empty_filename(server, monkeypatch):
@@ -899,6 +987,37 @@ def test_app_clear_backup_restore(server, monkeypatch):
         assert client.post("/restore", files={"file": ("b.tar", b"junk" * 200)}).status_code == 400
         assert client.post("/restore", files={"file": ("b.tar", backup)}).status_code == 204
         assert len(FakeRAG.instances) == 2 and (server.tmp / "data" / "keep.pdf").read_bytes() == b"pdf"
+
+
+async def test_backup_serializes_upload(server, monkeypatch):
+    app = app_module.create_app()
+    rag = FakeRAG.instances[0]
+    flushing = asyncio.Event()
+    release = asyncio.Event()
+
+    async def flush():
+        flushing.set()
+        await release.wait()
+
+    monkeypatch.setattr(rag.text_chunks, "index_done_callback", flush)
+    async with app.router.lifespan_context(app):
+        async with server.async_client(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            while (await client.get("/metrics")).json()["ingesting"]:
+                await asyncio.sleep(0)
+            backup = asyncio.create_task(client.post("/backup"))
+            await asyncio.wait_for(flushing.wait(), timeout=2)
+            upload = asyncio.create_task(client.post("/ingest", files={"file": ("new.pdf", b"%PDF-1", "application/pdf")}))
+            try:
+                await asyncio.wait_for(asyncio.shield(upload), timeout=0.05)
+                pytest.fail("upload completed before backup finished")
+            except TimeoutError:
+                assert not (server.tmp / "data" / "new.pdf").exists()
+            finally:
+                release.set()
+            backup_response, upload_response = await asyncio.wait_for(asyncio.gather(backup, upload), timeout=2)
+            assert backup_response.status_code == 200 and upload_response.status_code == 201
+            with tarfile.open(fileobj=io.BytesIO(backup_response.content)) as archive:
+                assert "data/new.pdf" not in archive.getnames()
 
 
 def test_app_retrieve_and_chat(server):
