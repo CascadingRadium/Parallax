@@ -39,8 +39,8 @@ class Retriever:
         raw = np.asarray((await rag.embedding_func([question]))[0], dtype=np.float32)
         vector = raw / np.linalg.norm(raw)
         seeds = await prepared.seeds.search(rag.entities_vdb, question, vector.tolist(), WALK_SEEDS)
-        walked = await self.walker.walk(question, prepared, seeds)
-        top = rank(walked, prepared.chunks, vector, question, top_k)
+        walked, events = await self.walker.walk(question, prepared, seeds)
+        top = rank(events, prepared.chunks, vector, question, top_k)
         return {
             "documents": await self.documents([{"chunk_id": chunk} for chunk in top], rag, prepared),
             "entities": [entity_row(item) for item, _ in walked if isinstance(item, Entity)],

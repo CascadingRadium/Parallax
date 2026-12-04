@@ -35,7 +35,7 @@ from parallax.lexical import Lexical
 from parallax.live import LiveIndex
 from parallax.prepared import FOLDER, Prepared
 from parallax.provenance import Provenance, read_sidecar, render
-from parallax.ranking import rank, rrf
+from parallax.ranking import omega, rank, rrf
 from parallax.retrieve import Retriever
 from parallax.seeds import SeedSearch
 from parallax.walker.beam import BeamWalk
@@ -601,13 +601,16 @@ async def test_prepared(tmp_path, graph, monkeypatch):
 def test_ranking(graph):
     assert rrf(["a", "b", "c"], [lambda c: c, lambda c: c], 2) == ["a", "b"]
     index = ChunkIndex.build(["c1", "c2", "c3"], np.array([[1.0, 0.0], [0.0, 1.0], [0.6, 0.8]]), ["apple", "banana", "cherry"])
-    walked = [(graph.entity("apple"), 0.9), (graph.relation("banana", "cherry"), 0.5), (graph.entity("date"), 1.0)]
-    top = rank(walked, index, np.array([1.0, 0.0]), "apple", 10)
+    apple, banana, cherry = graph.entity("apple"), graph.entity("banana"), graph.entity("cherry")
+    ab, bc = graph.relation("apple", "banana"), graph.relation("banana", "cherry")
+    events = [([apple], 0.9), ([ab, banana], 0.6), ([bc, cherry], 0.5), ([ab, banana], 0.4), ([graph.entity("date")], 1.0)]
+    assert omega(events, index) == pytest.approx({"c1": 0.45, "c2": 0.45 + 0.3 + 0.2, "c3": 0.3 + 0.25 + 0.2})
+    top = rank(events, index, np.array([1.0, 0.0]), "apple", 10)
     assert top[0] == "c1" and set(top) == {"c1", "c2", "c3"}
     assert rank([], index, np.array([1.0, 0.0]), "apple", 10) == []
 
 
-def walker_transport(rows: list[dict], seen: list | None = None, missing: int = 0) -> httpx.MockTransport:
+def walker_transport(rows: list[dict], seen: list | None = None, missing: int = 0, events: list | None = None) -> httpx.MockTransport:
     state = {"missing": missing}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -618,7 +621,7 @@ def walker_transport(rows: list[dict], seen: list | None = None, missing: int = 
         if state["missing"]:
             state["missing"] -= 1
             return httpx.Response(404)
-        return httpx.Response(200, json={"walked": rows})
+        return httpx.Response(200, json={"walked": rows, "events": events or []})
 
     return httpx.MockTransport(handler)
 
@@ -626,14 +629,20 @@ def walker_transport(rows: list[dict], seen: list | None = None, missing: int = 
 async def test_walker_client(graph):
     seen: list = []
     rows = [{"entity": "apple", "p": 0.9}, {"relation": ["apple", "banana"], "p": 0.8}, {"entity": "ghost", "p": 0.1}]
-    client = WalkerClient("http://walker", walker_transport(rows, seen, missing=1))
+    events = [
+        {"items": [{"entity": "apple"}], "p": 0.9},
+        {"items": [{"relation": ["apple", "banana"]}, {"entity": "ghost"}], "p": 0.8},
+        {"items": [{"entity": "ghost"}], "p": 0.1},
+    ]
+    client = WalkerClient("http://walker", walker_transport(rows, seen, missing=1, events=events))
     stamp = {"version": "v1", "chunks": []}
     prepared = Prepared(graph, ChunkIndex.build([], np.zeros((0, 2)), []), SeedSearch.build(graph), {}, Lexical([]), stamp)
-    walked = await client.walk("q", prepared, [graph.entity("apple")])
+    walked, found = await client.walk("q", prepared, [graph.entity("apple")])
     assert walked == [(graph.entity("apple"), 0.9), (graph.relation("apple", "banana"), 0.8)]
+    assert found == [([graph.entity("apple")], 0.9), ([graph.relation("apple", "banana")], 0.8)]
     assert [(method, path) for method, path, _ in seen] == [("POST", "/walk"), ("PUT", "/graphs/v1"), ("POST", "/walk")]
     assert seen[0][2] == {"question": "q", "seeds": ["apple"], "graph": "v1"} and seen[1][2] == graph.payload()
-    assert await client.walk("q", prepared, []) == []
+    assert await client.walk("q", prepared, []) == ([], [])
     await client.publish("v2", {"entities": [], "relations": []})
     assert seen[-1][:2] == ("PUT", "/graphs/v2")
     await client.close()
@@ -675,7 +684,8 @@ async def test_retriever_walk(tmp_path, graph):
     }
     prepared = await Prepared.open(rag, corpus, graph)
     rows = [{"entity": "apple", "p": 0.9}, {"relation": ["apple", "banana"], "p": 0.7}, {"entity": "banana", "p": 0.7}]
-    retriever = Retriever(corpus, WalkerClient("http://walker", walker_transport(rows)))
+    events = [{"items": [{"entity": "apple"}], "p": 0.9}, {"items": [{"relation": ["apple", "banana"]}, {"entity": "banana"}], "p": 0.7}]
+    retriever = Retriever(corpus, WalkerClient("http://walker", walker_transport(rows, events=events)))
     result = await retriever.retrieve("apple fruit", rag, prepared, "walk", 1)
     assert [chunk["chunk_id"] for chunk in result["documents"][0]["chunks"]] == ["c1"]
     assert result["documents"][0]["chunks"][0]["text"] == "apple" and result["documents"][0]["name"] == "a.pdf"
@@ -707,8 +717,11 @@ def test_beam(graph):
     ab, bc = graph.relation("apple", "banana"), graph.relation("banana", "cherry")
     scores = {apple.text(): 2.0, date.text(): -2.0, Hop(ab, banana).text(): 3.0, Hop(bc, graph.entity("cherry")).text(): -3.0}
     model = ScoreModel(scores)
-    walked, probability = BeamWalk(model, graph, "q").run([apple, date])
+    beam = BeamWalk(model, graph, "q")
+    walked, probability = beam.run([apple, date])
     assert walked == [apple, ab, banana, graph.relation("apple", "date"), date]
+    assert [items for items, _ in beam.events] == [[apple], [ab, banana], [date]]
+    assert beam.events[1][1] == pytest.approx(torch.sigmoid(torch.tensor(3.0)).item())
     assert probability[apple] == pytest.approx(torch.sigmoid(torch.tensor(2.0)).item())
     assert probability[banana] == pytest.approx(torch.sigmoid(torch.tensor(3.0)).item())
     assert probability[date] == pytest.approx(torch.sigmoid(torch.tensor(-1.0)).item())
@@ -733,7 +746,10 @@ def test_service(monkeypatch, graph, tmp_path):
         request = {"question": "q", "seeds": ["apple", "ghost"], "graph": "v1"}
         assert client.post("/walk", json=request).status_code == 404
         assert client.put("/graphs/v1", json=graph.payload()).status_code == 204
-        walked = client.post("/walk", json=request).json()["walked"]
+        reply = client.post("/walk", json=request).json()
+        walked = reply["walked"]
+        hop = [{"relation": ["apple", "banana"]}, {"entity": "banana"}]
+        assert [event["items"] for event in reply["events"]] == [[{"entity": "apple"}], hop]
         names = [row.get("entity") or tuple(row["relation"]) for row in walked]
         assert names == ["apple", ("apple", "banana"), "banana", ("apple", "date"), "date"]
         assert walked[0]["p"] == pytest.approx(torch.sigmoid(torch.tensor(1.0)).item())

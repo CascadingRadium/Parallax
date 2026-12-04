@@ -9,6 +9,7 @@ from parallax.chunks import ChunkIndex
 from parallax.items import Item
 
 CONSTANT = 60
+Events = list[tuple[list[Item], float]]
 
 
 def rrf(pool: list[str], keys: list[Callable[[str], object]], limit: int | None = None) -> list[str]:
@@ -16,12 +17,18 @@ def rrf(pool: list[str], keys: list[Callable[[str], object]], limit: int | None 
     return sorted(pool, key=lambda chunk: -sum(1 / (CONSTANT + rank[chunk]) for rank in ranks))[:limit]
 
 
-def rank(walked: list[tuple[Item, float]], index: ChunkIndex, vector: np.ndarray, question: str, limit: int) -> list[str]:
+def omega(events: Events, index: ChunkIndex) -> dict[str, float]:
     weight: dict[str, float] = defaultdict(float)
-    for item, probability in walked:
-        for chunk in item.chunks:
+    for items, probability in events:
+        chunks = list(dict.fromkeys(chunk for item in items for chunk in item.chunks))
+        for chunk in chunks:
             if chunk in index.vectors:
-                weight[chunk] += probability / len(item.chunks)
+                weight[chunk] += probability / len(chunks)
+    return weight
+
+
+def rank(events: Events, index: ChunkIndex, vector: np.ndarray, question: str, limit: int) -> list[str]:
+    weight = omega(events, index)
     cosine = {chunk: float(index.vectors[chunk] @ vector) for chunk in weight}
     lexical = index.bm25(question)
     keys = [

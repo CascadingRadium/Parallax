@@ -4,6 +4,7 @@ import torch
 
 from parallax.graph import Graph
 from parallax.items import Entity, Hop, Item
+from parallax.ranking import Events
 from parallax.walker.model import CrossWalker
 
 WIDTH = 3
@@ -16,6 +17,7 @@ class BeamWalk:
         self.question = question
         self.width = width
         self.cache: dict[Entity | Hop, torch.Tensor] = {}
+        self.events: Events = []
 
     def vectors(self, keys: list[Entity | Hop]) -> torch.Tensor:
         missing = [key for key in dict.fromkeys(keys) if key not in self.cache]
@@ -30,6 +32,7 @@ class BeamWalk:
         eoe, h0 = self.model.eoe(), self.model.start()
         walked: list[Item] = [seed]
         probability: dict[Item, float] = {seed: p}
+        self.events.append(([seed], p))
         live = [(1.0, self.model.step(h0, self.vectors([seed])[0]), seed, frozenset({seed}))]
         while live:
             candidates = []
@@ -49,6 +52,7 @@ class BeamWalk:
                 for item in (hop.relation, hop.entity):
                     probability[item] = max(probability.get(item, 0.0), pj)
                 walked += [hop.relation, hop.entity]
+                self.events.append(([hop.relation, hop.entity], pj))
                 live.append((score, self.model.step(h, wj), hop.entity, visited | {hop.relation, hop.entity}))
         return walked, probability
 

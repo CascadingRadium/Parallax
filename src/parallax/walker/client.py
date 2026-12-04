@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 import httpx
 
 from parallax.items import Entity, Item
+from parallax.ranking import Events
 
 if TYPE_CHECKING:
     from parallax.prepared import Prepared
@@ -19,21 +20,27 @@ class WalkerClient:
     async def publish(self, version: str, payload: dict) -> None:
         (await self.client.put(f"/graphs/{version}", json=payload)).raise_for_status()
 
-    async def walk(self, question: str, prepared: Prepared, seeds: list[Entity]) -> list[tuple[Item, float]]:
+    async def walk(self, question: str, prepared: Prepared, seeds: list[Entity]) -> tuple[list[tuple[Item, float]], Events]:
         if not seeds:
-            return []
+            return [], []
         body = {"question": question, "seeds": [seed.name for seed in seeds], "graph": prepared.version}
         reply = await self.client.post("/walk", json=body)
         if reply.status_code == 404:
             await self.publish(prepared.version, prepared.payload)
             reply = await self.client.post("/walk", json=body)
         reply.raise_for_status()
-        walked = []
-        for row in reply.json()["walked"]:
-            item = prepared.graph.entity(row["entity"]) if "entity" in row else prepared.graph.relation(*row["relation"])
-            if item is not None:
-                walked.append((item, row["p"]))
-        return walked
+        result = reply.json()
+        walked = [(item, row["p"]) for row in result["walked"] if (item := resolve(prepared, row)) is not None]
+        events = []
+        for event in result["events"]:
+            items = [item for key in event["items"] if (item := resolve(prepared, key)) is not None]
+            if items:
+                events.append((items, event["p"]))
+        return walked, events
 
     async def close(self) -> None:
         await self.client.aclose()
+
+
+def resolve(prepared: Prepared, key: dict) -> Item | None:
+    return prepared.graph.entity(key["entity"]) if "entity" in key else prepared.graph.relation(*key["relation"])

@@ -11,7 +11,7 @@ from huggingface_hub import hf_hub_download
 from pydantic import BaseModel
 
 from parallax.graph import Graph
-from parallax.items import Entity
+from parallax.items import Entity, Item
 from parallax.walker.beam import BeamWalk
 from parallax.walker.model import CrossWalker
 
@@ -49,6 +49,10 @@ def load_model(checkpoint: str, device: str) -> CrossWalker:
 GRAPHS = 8
 
 
+def item_key(item: Item) -> dict:
+    return {"entity": item.name} if isinstance(item, Entity) else {"relation": list(item.key)}
+
+
 def create_app() -> FastAPI:
     state: dict[str, CrossWalker] = {}
     graphs: OrderedDict[str, Graph] = OrderedDict()
@@ -83,11 +87,10 @@ def create_app() -> FastAPI:
         if graph is None:
             raise HTTPException(404, "unknown graph, upload it to /graphs/{version} first")
         seeds = [entity for name in body.seeds if (entity := graph.entity(name)) is not None]
-        walked, probability = BeamWalk(state["model"], graph, body.question).run(seeds)
-        rows = []
-        for item in walked:
-            key = {"entity": item.name} if isinstance(item, Entity) else {"relation": list(item.key)}
-            rows.append({**key, "p": probability[item]})
-        return {"walked": rows}
+        beam = BeamWalk(state["model"], graph, body.question)
+        walked, probability = beam.run(seeds)
+        rows = [{**item_key(item), "p": probability[item]} for item in walked]
+        events = [{"items": [item_key(item) for item in items], "p": p} for items, p in beam.events]
+        return {"walked": rows, "events": events}
 
     return app
