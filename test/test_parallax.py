@@ -720,7 +720,7 @@ def test_beam(graph):
     beam = BeamWalk(model, graph, "q")
     walked, probability = beam.run([apple, date])
     assert walked == [apple, ab, banana, graph.relation("apple", "date"), date]
-    assert [items for items, _ in beam.events] == [[apple], [ab, banana], [date]]
+    assert [items for items, _ in beam.events] == [[apple], [ab, banana], [graph.relation("apple", "date"), date], [date]]
     assert beam.events[1][1] == pytest.approx(torch.sigmoid(torch.tensor(3.0)).item())
     assert probability[apple] == pytest.approx(torch.sigmoid(torch.tensor(2.0)).item())
     assert probability[banana] == pytest.approx(torch.sigmoid(torch.tensor(3.0)).item())
@@ -749,7 +749,8 @@ def test_service(monkeypatch, graph, tmp_path):
         reply = client.post("/walk", json=request).json()
         walked = reply["walked"]
         hop = [{"relation": ["apple", "banana"]}, {"entity": "banana"}]
-        assert [event["items"] for event in reply["events"]] == [[{"entity": "apple"}], hop]
+        side = [{"relation": ["apple", "date"]}, {"entity": "date"}]
+        assert [event["items"] for event in reply["events"]] == [[{"entity": "apple"}], hop, side]
         names = [row.get("entity") or tuple(row["relation"]) for row in walked]
         assert names == ["apple", ("apple", "banana"), "banana", ("apple", "date"), "date"]
         assert walked[0]["p"] == pytest.approx(torch.sigmoid(torch.tensor(1.0)).item())
