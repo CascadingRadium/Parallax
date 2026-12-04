@@ -26,13 +26,17 @@ The passages it reaches are ranked and returned with their pages.
 
 ## Quick start
 
-Parallax needs Linux, an NVIDIA GPU with 12 GB or more and the NVIDIA Container Toolkit. The HTTP API is specified in
+Parallax needs Linux, an NVIDIA GPU with 12 GB or more and the NVIDIA Container Toolkit. Prebuilt images for the API
+and the walker are published to the GitHub Container Registry with each release. The HTTP API is specified in
 [`openapi.yaml`](openapi.yaml).
 
 ```bash
+docker compose pull                                        # prebuilt images from ghcr.io
 docker compose up                                          # API on http://parallax:8000
 curl -F file=@Earnings_Report.pdf parallax:8000/ingest     # add a document
 ```
+
+To build the images from source instead, run `docker compose up --build`.
 
 ### Find the evidence
 
