@@ -28,10 +28,8 @@ class BeamWalk:
     def moves(self, at: Entity, visited: frozenset[Item]) -> list[Hop]:
         return [hop for hop in self.graph.hops(at) if hop.entity not in visited and hop.relation not in visited]
 
-    def walk(self, seed: Entity, p: float) -> tuple[list[Item], dict[Item, float]]:
+    def walk(self, seed: Entity, p: float) -> None:
         eoe, h0 = self.model.eoe(), self.model.start()
-        walked: list[Item] = [seed]
-        probability: dict[Item, float] = {seed: p}
         self.events.append(([seed], p))
         live = [(1.0, self.model.step(h0, self.vectors([seed])[0]), seed, frozenset({seed}))]
         while live:
@@ -49,23 +47,13 @@ class BeamWalk:
             candidates.sort(key=lambda candidate: -candidate[0])
             live = []
             for score, h, wj, hop, visited, pj in candidates[: self.width]:
-                for item in (hop.relation, hop.entity):
-                    probability[item] = max(probability.get(item, 0.0), pj)
-                walked += [hop.relation, hop.entity]
                 self.events.append(([hop.relation, hop.entity], pj))
                 live.append((score, self.model.step(h, wj), hop.entity, visited | {hop.relation, hop.entity}))
-        return walked, probability
 
     @torch.no_grad()
-    def run(self, seeds: list[Entity]) -> tuple[list[Item], dict[Item, float]]:
-        if not seeds:
-            return [], {}
-        chances = torch.sigmoid(self.model.logits(self.model.start(), self.vectors(seeds))).tolist()
-        walked: list[Item] = []
-        probability: dict[Item, float] = {}
-        for seed, chance in zip(seeds, chances, strict=True):
-            items, reached = self.walk(seed, chance)
-            walked += items
-            for item, p in reached.items():
-                probability[item] = max(probability.get(item, 0.0), p)
-        return list(dict.fromkeys(walked)), probability
+    def run(self, seeds: list[Entity]) -> Events:
+        if seeds:
+            chances = torch.sigmoid(self.model.logits(self.model.start(), self.vectors(seeds))).tolist()
+            for seed, chance in zip(seeds, chances, strict=True):
+                self.walk(seed, chance)
+        return self.events

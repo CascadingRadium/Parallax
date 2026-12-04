@@ -29,14 +29,15 @@ class WalkerClient:
             await self.publish(prepared.version, prepared.payload)
             reply = await self.client.post("/walk", json=body)
         reply.raise_for_status()
-        result = reply.json()
-        walked = [(item, row["p"]) for row in result["walked"] if (item := resolve(prepared, row)) is not None]
         events = []
-        for event in result["events"]:
+        probability: dict[Item, float] = {}
+        for event in reply.json()["events"]:
             items = [item for key in event["items"] if (item := resolve(prepared, key)) is not None]
             if items:
                 events.append((items, event["p"]))
-        return walked, events
+            for item in items:
+                probability[item] = max(probability.get(item, 0.0), event["p"])
+        return list(probability.items()), events
 
     async def close(self) -> None:
         await self.client.aclose()

@@ -13,7 +13,7 @@ from parallax.provenance import Provenance, render
 from parallax.ranking import rank
 from parallax.walker.client import WalkerClient
 
-Mode = Literal["mix", "naive", "hybrid", "walk", "bm25"]
+Mode = Literal["mix", "naive", "walk", "bm25"]
 WALK_SEEDS = 3
 
 

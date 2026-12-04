@@ -87,10 +87,7 @@ def create_app() -> FastAPI:
         if graph is None:
             raise HTTPException(404, "unknown graph, upload it to /graphs/{version} first")
         seeds = [entity for name in body.seeds if (entity := graph.entity(name)) is not None]
-        beam = BeamWalk(state["model"], graph, body.question)
-        walked, probability = beam.run(seeds)
-        rows = [{**item_key(item), "p": probability[item]} for item in walked]
-        events = [{"items": [item_key(item) for item in items], "p": p} for items, p in beam.events]
-        return {"walked": rows, "events": events}
+        events = BeamWalk(state["model"], graph, body.question).run(seeds)
+        return {"events": [{"items": [item_key(item) for item in items], "p": p} for items, p in events]}
 
     return app

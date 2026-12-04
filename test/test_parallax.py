@@ -610,7 +610,7 @@ def test_ranking(graph):
     assert rank([], index, np.array([1.0, 0.0]), "apple", 10) == []
 
 
-def walker_transport(rows: list[dict], seen: list | None = None, missing: int = 0, events: list | None = None) -> httpx.MockTransport:
+def walker_transport(events: list[dict], seen: list | None = None, missing: int = 0) -> httpx.MockTransport:
     state = {"missing": missing}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -621,25 +621,26 @@ def walker_transport(rows: list[dict], seen: list | None = None, missing: int = 
         if state["missing"]:
             state["missing"] -= 1
             return httpx.Response(404)
-        return httpx.Response(200, json={"walked": rows, "events": events or []})
+        return httpx.Response(200, json={"events": events})
 
     return httpx.MockTransport(handler)
 
 
 async def test_walker_client(graph):
     seen: list = []
-    rows = [{"entity": "apple", "p": 0.9}, {"relation": ["apple", "banana"], "p": 0.8}, {"entity": "ghost", "p": 0.1}]
     events = [
         {"items": [{"entity": "apple"}], "p": 0.9},
         {"items": [{"relation": ["apple", "banana"]}, {"entity": "ghost"}], "p": 0.8},
         {"items": [{"entity": "ghost"}], "p": 0.1},
+        {"items": [{"relation": ["apple", "banana"]}], "p": 0.5},
     ]
-    client = WalkerClient("http://walker", walker_transport(rows, seen, missing=1, events=events))
+    client = WalkerClient("http://walker", walker_transport(events, seen, missing=1))
     stamp = {"version": "v1", "chunks": []}
     prepared = Prepared(graph, ChunkIndex.build([], np.zeros((0, 2)), []), SeedSearch.build(graph), {}, Lexical([]), stamp)
     walked, found = await client.walk("q", prepared, [graph.entity("apple")])
     assert walked == [(graph.entity("apple"), 0.9), (graph.relation("apple", "banana"), 0.8)]
-    assert found == [([graph.entity("apple")], 0.9), ([graph.relation("apple", "banana")], 0.8)]
+    ab = [graph.relation("apple", "banana")]
+    assert found == [([graph.entity("apple")], 0.9), (ab, 0.8), (ab, 0.5)]
     assert [(method, path) for method, path, _ in seen] == [("POST", "/walk"), ("PUT", "/graphs/v1"), ("POST", "/walk")]
     assert seen[0][2] == {"question": "q", "seeds": ["apple"], "graph": "v1"} and seen[1][2] == graph.payload()
     assert await client.walk("q", prepared, []) == ([], [])
@@ -683,9 +684,8 @@ async def test_retriever_walk(tmp_path, graph):
         "c3": {"content": "fruit", "file_path": "a.pdf", "chunk_order_index": 2},
     }
     prepared = await Prepared.open(rag, corpus, graph)
-    rows = [{"entity": "apple", "p": 0.9}, {"relation": ["apple", "banana"], "p": 0.7}, {"entity": "banana", "p": 0.7}]
     events = [{"items": [{"entity": "apple"}], "p": 0.9}, {"items": [{"relation": ["apple", "banana"]}, {"entity": "banana"}], "p": 0.7}]
-    retriever = Retriever(corpus, WalkerClient("http://walker", walker_transport(rows, events=events)))
+    retriever = Retriever(corpus, WalkerClient("http://walker", walker_transport(events)))
     result = await retriever.retrieve("apple fruit", rag, prepared, "walk", 1)
     assert [chunk["chunk_id"] for chunk in result["documents"][0]["chunks"]] == ["c1"]
     assert result["documents"][0]["chunks"][0]["text"] == "apple" and result["documents"][0]["name"] == "a.pdf"
@@ -717,18 +717,14 @@ def test_beam(graph):
     ab, bc = graph.relation("apple", "banana"), graph.relation("banana", "cherry")
     scores = {apple.text(): 2.0, date.text(): -2.0, Hop(ab, banana).text(): 3.0, Hop(bc, graph.entity("cherry")).text(): -3.0}
     model = ScoreModel(scores)
-    beam = BeamWalk(model, graph, "q")
-    walked, probability = beam.run([apple, date])
-    assert walked == [apple, ab, banana, graph.relation("apple", "date"), date]
-    assert [items for items, _ in beam.events] == [[apple], [ab, banana], [graph.relation("apple", "date"), date], [date]]
-    assert beam.events[1][1] == pytest.approx(torch.sigmoid(torch.tensor(3.0)).item())
-    assert probability[apple] == pytest.approx(torch.sigmoid(torch.tensor(2.0)).item())
-    assert probability[banana] == pytest.approx(torch.sigmoid(torch.tensor(3.0)).item())
-    assert probability[date] == pytest.approx(torch.sigmoid(torch.tensor(-1.0)).item())
+    events = BeamWalk(model, graph, "q").run([apple, date])
+    assert [items for items, _ in events] == [[apple], [ab, banana], [graph.relation("apple", "date"), date], [date]]
+    expected = [torch.sigmoid(torch.tensor(value)).item() for value in (2.0, 3.0, -1.0, -2.0)]
+    assert [p for _, p in events] == pytest.approx(expected)
     assert model.encoded[0] == [apple.text(), date.text()]
-    assert BeamWalk(model, graph, "q").run([]) == ([], {})
+    assert BeamWalk(model, graph, "q").run([]) == []
     narrow = BeamWalk(ScoreModel({Hop(ab, banana).text(): 1.0, Hop(graph.relation("apple", "date"), date).text(): 2.0}), graph, "q", 1)
-    assert narrow.run([apple])[0] == [apple, graph.relation("apple", "date"), date]
+    assert [items for items, _ in narrow.run([apple])] == [[apple], [graph.relation("apple", "date"), date]]
 
 
 def test_service(monkeypatch, graph, tmp_path):
@@ -747,13 +743,11 @@ def test_service(monkeypatch, graph, tmp_path):
         assert client.post("/walk", json=request).status_code == 404
         assert client.put("/graphs/v1", json=graph.payload()).status_code == 204
         reply = client.post("/walk", json=request).json()
-        walked = reply["walked"]
+        assert list(reply) == ["events"]
         hop = [{"relation": ["apple", "banana"]}, {"entity": "banana"}]
         side = [{"relation": ["apple", "date"]}, {"entity": "date"}]
         assert [event["items"] for event in reply["events"]] == [[{"entity": "apple"}], hop, side]
-        names = [row.get("entity") or tuple(row["relation"]) for row in walked]
-        assert names == ["apple", ("apple", "banana"), "banana", ("apple", "date"), "date"]
-        assert walked[0]["p"] == pytest.approx(torch.sigmoid(torch.tensor(1.0)).item())
+        assert reply["events"][0]["p"] == pytest.approx(torch.sigmoid(torch.tensor(1.0)).item())
         broken = {"entities": [{"name": "apple"}], "relations": []}
         assert client.put("/graphs/v9", json=broken).status_code == 422
         assert client.put("/graphs/v2", json=graph.payload()).status_code == 204
@@ -912,5 +906,6 @@ def test_app_retrieve_and_chat(server):
         assert FakeRAG.instances[0].kwargs["enable_llm_cache"] is False
         reply = client.post("/retrieve", json={"question": "q", "top_k": 3})
         assert reply.json() == {"documents": [], "entities": [], "relationships": [], "keywords": {"low_level": ["k"]}}
-        assert client.post("/chat", json={"question": "q", "mode": "hybrid", "top_k": 3}).json() == {"answer": "answer", "sources": []}
+        assert client.post("/chat", json={"question": "q", "mode": "naive", "top_k": 3}).json() == {"answer": "answer", "sources": []}
+        assert client.post("/retrieve", json={"question": "q", "mode": "hybrid", "top_k": 3}).status_code == 422
         assert client.post("/retrieve", json={"question": "q", "mode": "bad", "top_k": 3}).status_code == 422

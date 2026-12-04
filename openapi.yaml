@@ -20,7 +20,7 @@ paths:
   /ingest:
     post:
       summary: Add
-      description: Upload exactly one PDF and optionally a tar holding its layout JSONL file at the root and its images under layout_images/. With a tar, Docling parsing and VLM analysis are skipped and each layout row with text becomes one chunk. Any other form part is rejected.
+      description: Upload one PDF, optionally with a layout tar (layout JSONL plus layout_images/) that replaces Docling parsing.
       operationId: add_ingest_post
       requestBody:
         content:
@@ -49,7 +49,7 @@ paths:
   /clear:
     post:
       summary: Clear
-      description: Delete every PDF and the whole index. Refused while any PDF is ingesting.
+      description: Delete every PDF and the whole index, unless a PDF is still ingesting.
       operationId: clear_clear_post
       responses:
         "204":
@@ -59,7 +59,7 @@ paths:
   /backup:
     post:
       summary: Backup
-      description: Download the corpus and the index as one uncompressed tar. The API does not answer other requests while the tar is being built.
+      description: Download the corpus and the index as one uncompressed tar.
       operationId: backup_backup_post
       responses:
         "200":
@@ -76,7 +76,7 @@ paths:
   /restore:
     post:
       summary: Restore
-      description: Upload a tar from /backup to put its corpus and index back into INPUT_DIR and INDEX_DIR, then reload the index. Refused unless every count in /metrics is 0. Send no other requests until it returns.
+      description: Restore a /backup tar into an empty Parallax and reload the index.
       operationId: restore_restore_post
       requestBody:
         content:
@@ -100,7 +100,7 @@ paths:
   /retrieve:
     post:
       summary: Search
-      description: Return ranked chunks, entities and relationships for a question. `mode` is `mix` (dense and graph), `naive` (dense only), `hybrid` (graph only), `bm25` (BM25 over every chunk, chunks with a positive score only) or `walk`. `walk` takes the 3 best entities of a hybrid search (dense vector search and BM25 over the entities, fused by reciprocal rank fusion), lets the fine-tuned graph walker (Asai et al., ICLR 2020, on gte-reranker-modernbert-base) walk from each with a beam of 3 until it stops, and ranks every chunk of the accepted entities and relations by reciprocal rank fusion of cosine similarity to the question, the walker's probabilities spread over each item's chunks, and BM25. `top_k` caps the chunks returned.
+      description: Return the top_k chunks, entities and relationships for a question using `mode` `mix`, `naive`, `bm25` or `walk`.
       operationId: search_retrieve_post
       requestBody:
         content:
@@ -126,7 +126,7 @@ paths:
   /chat:
     post:
       summary: Chat
-      description: Answer a question from the retrieved chunks, entities and relationships. `mode` and `top_k` work as in /retrieve.
+      description: Answer a question with citations from the chunks that /retrieve returns for the same `mode` and `top_k`.
       operationId: chat_chat_post
       requestBody:
         content:
@@ -152,7 +152,7 @@ paths:
   /metrics:
     get:
       summary: Metrics
-      description: Count PDFs by state. `searchable` have finished, `failed` have failed and `ingesting` are queued, running or having their split entities merged. Counts only move to `searchable` or `failed` once that merge is done.
+      description: Count PDFs that are `searchable`, `failed` or still `ingesting`.
       operationId: metrics_metrics_get
       responses:
         "200":
@@ -202,14 +202,13 @@ components:
           enum:
             - mix
             - naive
-            - hybrid
             - walk
             - bm25
           default: mix
           title: Mode
         top_k:
           type: integer
-          minimum: 1
+          exclusiveMinimum: 0
           title: Top K
       type: object
       required:
@@ -224,7 +223,7 @@ components:
           type: string
         layout:
           type: integer
-          description: Layout row of the chunk. Present only for PDFs ingested with a layout tar.
+          description: Layout row of the chunk, present only for PDFs ingested with a layout tar.
         tables:
           type: array
           items:
@@ -277,7 +276,7 @@ components:
             type: object
         keywords:
           type: object
-          description: For modes other than `walk`, the keywords LightRAG's LLM extracted and searched with, `high_level` (relations) and `low_level` (entities).
+          description: For modes `mix` and `naive`, the keywords LightRAG's LLM extracted and searched with, `high_level` (relations) and `low_level` (entities).
           properties:
             high_level:
               type: array
@@ -289,7 +288,7 @@ components:
                 type: string
         walk:
           type: object
-          description: For mode `walk`, the seed entities and every accepted entity or relation with the walker's probability, in the order the walk accepted them.
+          description: For mode `walk`, the seed entities and every accepted entity or relation with the highest walker probability of the moves that added it, in the order the walk first accepted them.
           properties:
             seeds:
               type: array
