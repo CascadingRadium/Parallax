@@ -598,6 +598,21 @@ async def test_prepared(tmp_path, graph, monkeypatch):
     assert [entity.name for entity in loaded.seeds.entities] == [entity.name for entity in built.seeds.entities]
     monkeypatch.undo()
 
+    for filename in ("manifest.json", "chunk_vectors.npy", "views.json"):
+        damaged = folder / filename
+        if filename == "chunk_vectors.npy":
+            damaged.unlink()
+        else:
+            damaged.write_text("{")
+        recovered = await Prepared.open(rag, corpus, graph)
+        assert json.loads((folder / "manifest.json").read_text()) == manifest
+        assert recovered.views == built.views and recovered.version == built.version
+        np.testing.assert_array_equal(recovered.chunks.matrix, built.chunks.matrix)
+        assert recovered.corpus.top("uncited banana", 5) == built.corpus.top("uncited banana", 5)
+        with monkeypatch.context() as cache_only:
+            cache_only.setattr(Prepared, "build", None)
+            assert (await Prepared.open(rag, corpus, graph)).views == built.views
+
     other = Graph(NODES[:2], EDGES[:1])
     rebuilt = await Prepared.open(rag, corpus, other)
     assert rebuilt.version != built.version and list(rebuilt.graph.entities) == ["apple", "banana"]

@@ -49,8 +49,11 @@ class Prepared:
         matrix = np.array(storage["matrix"], dtype=np.float32)
         stamp = {"format": FORMAT, "version": version_of(graph.payload()), "chunks": sorted(ids)}
         manifest = folder / "manifest.json"
-        if manifest.is_file() and json.loads(manifest.read_text()) == stamp:
-            return cls.load(folder, graph, stamp)
+        try:
+            if manifest.is_file() and json.loads(manifest.read_text()) == stamp:
+                return cls.load(folder, graph, stamp)
+        except (OSError, EOFError, ValueError, KeyError, TypeError):
+            log.warning("rebuilding unreadable prepared index at %s", folder, exc_info=True)
         prepared = await cls.build(rag, corpus, graph, ids, matrix, stamp)
         prepared.save(folder)
         return prepared
