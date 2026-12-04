@@ -53,10 +53,13 @@ class LiveIndex:
         await self.refresh()
         return True
 
-    async def watch(self) -> None:
+    async def watch(self, mutations: asyncio.Lock | None = None, ready: Callable[[], bool] = lambda: True) -> None:
+        lock = mutations if mutations is not None else asyncio.Lock()
         while True:
             await asyncio.sleep(self.interval)
             try:
-                await self.tick()
+                async with lock:
+                    if ready():
+                        await self.tick()
             except Exception:
                 log.exception("index refresh failed")
