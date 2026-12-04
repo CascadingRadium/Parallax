@@ -904,7 +904,7 @@ def test_app_retrieve_and_chat(server):
     with TestClient(app) as client:
         settle(client)
         assert FakeRAG.instances[0].kwargs["enable_llm_cache"] is False
-        reply = client.post("/retrieve", json={"question": "q", "top_k": 3})
+        reply = client.post("/retrieve", json={"question": "q", "mode": "mix", "top_k": 3})
         assert reply.json() == {"documents": [], "entities": [], "relationships": [], "keywords": {"low_level": ["k"]}}
         assert client.post("/chat", json={"question": "q", "mode": "naive", "top_k": 3}).json() == {"answer": "answer", "sources": []}
         assert client.post("/retrieve", json={"question": "q", "mode": "hybrid", "top_k": 3}).status_code == 422

@@ -104,7 +104,6 @@ services:
     image: parallax-walker:latest
     environment:
       HF_HOME: /opt/parallax/models
-      HF_TOKEN: ${HF_TOKEN:?set HF_TOKEN to a token that can read CascadingRadium/parallax-walker}
       WALKER_FILE: walker.pt
       WALKER_REPO: CascadingRadium/parallax-walker
       WALKER_REVISION: 0a272eec368667f24191ff8d06e678da52efdbdb

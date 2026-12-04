@@ -204,7 +204,7 @@ components:
             - naive
             - walk
             - bm25
-          default: mix
+          default: walk
           title: Mode
         top_k:
           type: integer

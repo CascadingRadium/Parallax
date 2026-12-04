@@ -1,56 +1,54 @@
 # 🔭 Parallax
 
-![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB)
-![CUDA 13.0](https://img.shields.io/badge/CUDA-13.0-76B900)
-![vLLM](https://img.shields.io/badge/serving-vLLM-6E56CF)
-![Status](https://img.shields.io/badge/status-research%20prototype-orange)
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-2-EE4C2C?logo=pytorch&logoColor=white)
+![CUDA 13.0](https://img.shields.io/badge/CUDA-13.0-76B900?logo=nvidia&logoColor=white)
+![Docker](https://img.shields.io/badge/deploy-Docker-2496ED?logo=docker&logoColor=white)
+[![Model](https://img.shields.io/badge/%F0%9F%A4%97%20model-parallax--walker-FFD21E)](https://huggingface.co/CascadingRadium/parallax-walker)
+[![Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20dataset-parallax--bench-FFD21E)](https://huggingface.co/datasets/CascadingRadium/parallax-bench)
 
-Ask your PDFs anything. Get grounded answers, cited to the page, across every file.
+Parallax is a retrieval system for long documents, built around a learned walk over a knowledge graph.
+
+Answering a question over a long document often means combining evidence spread across pages, tables and figures, and
+a passage can matter only in the context of other evidence. Parallax builds a knowledge graph for each document that
+groups its passages by topic into entities, connects them through relations, and links every entity and relation to
+the passages it came from. A recurrent cross-encoder then walks this graph from the entities that best match the
+question, conditioning every step on the question and the path taken so far, and stops once the evidence is covered.
+The passages it reaches are ranked and returned with their pages.
 
 ## Features
 
-- **Drop in any PDF:** reports, scans, slides and forms
-- **Reads everything:** text, tables, charts and images
-- **Connects the dots:** answers that span pages and documents
-- **Shows its sources:** every answer cites the PDF and page
-- **Gets smarter over time:** the more you add, the better it answers
-- **Always on:** upload a PDF and it's searchable in minutes
-- **Runs on one GPU:** a single 12 GB card is enough, and 16 GB + card is recommended
+- **Learned graph traversal:** every hop is scored against the question and the current path
+- **Learned stopping:** the traversal ends on its own once the evidence is covered
+- **Multi-hop evidence:** retrieves passages several hops away from the starting entities
+- **Multimodal documents:** text, tables, charts and images, each traced to its page
+- **Single GPU:** the full stack runs on one 12 GB card
 
 ## Quick start
 
-Building the image needs only Docker and works on any machine, GPU or not. Running it needs Linux,
-an NVIDIA GPU with 12 GB or more, a driver for CUDA 13 (580 or newer) and the NVIDIA Container Toolkit;
-the container refuses to start without a usable GPU. The HTTP API is specified in [`openapi.yaml`](openapi.yaml).
+Parallax needs Linux, an NVIDIA GPU with 12 GB or more and the NVIDIA Container Toolkit. The HTTP API is specified in
+[`openapi.yaml`](openapi.yaml).
 
 ```bash
-docker compose up                                         # API on http://parallax:8000
-curl -F file=@Earnings_Report.pdf parallax:8000/ingest    # one PDF per call
-curl -H 'content-type: application/json' -d '{"question": "What was Q3 revenue?"}' parallax:8000/chat
+docker compose up                                          # API on http://parallax:8000
+curl -F file=@Earnings_Report.pdf parallax:8000/ingest     # add a document
 ```
 
-## Dependencies
-
-- [Docling](https://github.com/docling-project/docling): pulls text, tables
-  and figures out of every page, with OCR for scanned PDFs
-- [LightRAG](https://github.com/HKUDS/LightRAG): knowledge-graph construction
-  and storage
-- [vLLM](https://github.com/vllm-project/vllm): runs the language model fast
-  on one GPU
-- [Qwen3.5-4B AWQ 4-bit](https://huggingface.co/cyankiwi/Qwen3.5-4B-AWQ-4bit):
-  the vision-language model, for extraction and answers
-- [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
-  embeddings, served by [Infinity](https://github.com/michaelfeil/infinity)
-- [gte-reranker-modernbert-base](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base):
-  the base of the fine-tuned graph walker behind `mode: walk`, served by the `walker` service, which downloads the
-  checkpoint from the private Hugging Face repo `CascadingRadium/parallax-walker` at a pinned revision (export `HF_TOKEN`
-  before `docker compose up`)
-
-## Tests
-
-`test/test_parallax.py` runs every test with all external services mocked, and fails below 100% line and branch coverage.
+### Find the evidence
 
 ```bash
-pip install -e ".[walker,dev]"
-python -m pytest
+curl -H 'content-type: application/json' \
+  -d '{"question": "What was Q3 revenue?", "top_k": 5}' parallax:8000/retrieve
 ```
+
+### Ask a question
+
+```bash
+curl -H 'content-type: application/json' \
+  -d '{"question": "What was Q3 revenue?", "top_k": 5}' parallax:8000/chat   # answer with page citations
+```
+
+## Model and data
+
+- [parallax-walker](https://huggingface.co/CascadingRadium/parallax-walker): the trained traversal model
+- [parallax-bench](https://huggingface.co/datasets/CascadingRadium/parallax-bench): model training and evaluation

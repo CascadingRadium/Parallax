@@ -27,7 +27,7 @@ from parallax.walker.client import WalkerClient
 
 class Question(BaseModel):
     question: str
-    mode: Mode = "mix"
+    mode: Mode = "walk"
     top_k: PositiveInt
 
 
