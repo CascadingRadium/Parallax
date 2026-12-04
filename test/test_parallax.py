@@ -509,12 +509,14 @@ async def test_provenance(tmp_path):
         region(6, "image", img_path=f"{IMAGES_DIR}/missing.png"),
         region(7, "image", img_path=f"{IMAGES_DIR}/c.png"),
     ]
+    rows[1].update(page_idx=2, bbox=[1.0, 2.0, 8.0, 9.0])
     corpus.add_layout("lay.pdf", jsonl(rows), {f"{IMAGES_DIR}/a.png": b"a", f"{IMAGES_DIR}/c.png": b"c"})
     views = [provenance.view(f"r{i}", {"content": "t", "file_path": "lay.pdf", "chunk_order_index": i}) for i in range(len(rows))]
     built = [render(view, "shown", corpus) for view in views]
     assert len(provenance.layouts) == 1 and [chunk["layout"] for chunk in built] == list(range(len(rows)))
     assert built[0]["coordinates"] == [{"page": 1, "type": "block", "bbox": [0.0, 0.0, 1.0, 1.0], "origin": "LEFTTOP"}]
     assert built[0]["text"] == "shown" and views[0]["text"] == "t"
+    assert built[1]["coordinates"] == [{"page": 3, "type": "table", "bbox": [1.0, 2.0, 8.0, 9.0], "origin": "LEFTTOP"}]
     assert built[1]["tables"] == [{"content": "cells", "caption": "", "footnotes": ["note"]}]
     assert built[2]["tables"] == [{"content": "", "caption": "", "footnotes": []}]
     assert built[3]["equations"] == [{"latex": "x=1", "caption": "eq"}] and built[4]["equations"] == [{"latex": "y=2", "caption": ""}]

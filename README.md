@@ -31,25 +31,58 @@ and the walker are published to the GitHub Container Registry with each release.
 [`openapi.yaml`](openapi.yaml).
 
 ```bash
-docker compose pull                                        # prebuilt images from ghcr.io
-docker compose up                                          # API on http://parallax:8000
-curl -F file=@Earnings_Report.pdf parallax:8000/ingest     # add a document
+docker compose pull
+docker compose up -d
 ```
 
-To build the images from source instead, run `docker compose up --build`.
+To build the images from source, run `docker compose up -d --build`.
+
+From the host, check that the API is ready, then upload a PDF.
+
+```bash
+curl -f http://localhost:8000/health
+curl -f -F file=@Earnings_Report.pdf http://localhost:8000/ingest
+curl -f http://localhost:8000/metrics
+```
+
+Ingestion runs in the background. Check `/metrics` until `ingesting` is zero and the upload is counted as `searchable`.
 
 ### Find the evidence
 
 ```bash
 curl -H 'content-type: application/json' \
-  -d '{"question": "What was Q3 revenue?", "top_k": 5}' parallax:8000/retrieve
+  -d '{"question": "What was Q3 revenue?", "top_k": 5}' http://localhost:8000/retrieve
+```
+
+The response groups chunks by document. This excerpt shows one text chunk and its location on page 3.
+
+```json
+{
+  "documents": [
+    {
+      "name": "Earnings_Report.pdf",
+      "chunks": [
+        {
+          "chunk_id": "chunk-example",
+          "text": "Q3 revenue was $42 million.",
+          "tables": [],
+          "images": [],
+          "equations": [],
+          "coordinates": [
+            {"page": 3, "type": "block", "bbox": [72, 110, 320, 130], "origin": "LEFTTOP"}
+          ]
+        }
+      ]
+    }
+  ]
+}
 ```
 
 ### Ask a question
 
 ```bash
 curl -H 'content-type: application/json' \
-  -d '{"question": "What was Q3 revenue?", "top_k": 5}' parallax:8000/chat   # answer with page citations
+  -d '{"question": "What was Q3 revenue?", "top_k": 5}' http://localhost:8000/chat
 ```
 
 ## Model and data
