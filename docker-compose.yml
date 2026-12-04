@@ -17,7 +17,9 @@ x-ready: &ready
 
 services:
   parallax:
-    build: .
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
     image: parallax:latest
     ports:
       - "8000:8000"
@@ -100,7 +102,7 @@ services:
   walker:
     build:
       context: .
-      dockerfile: walker.Dockerfile
+      dockerfile: docker/walker.Dockerfile
     image: parallax-walker:latest
     environment:
       HF_HOME: /opt/parallax/models
