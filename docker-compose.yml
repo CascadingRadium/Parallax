@@ -20,7 +20,7 @@ services:
     build:
       context: .
       dockerfile: docker/api.Dockerfile
-    image: parallax:latest
+    image: ghcr.io/cascadingradium/parallax:latest
     ports:
       - "8000:8000"
     volumes: *root-volume
@@ -103,7 +103,7 @@ services:
     build:
       context: .
       dockerfile: docker/walker.Dockerfile
-    image: parallax-walker:latest
+    image: ghcr.io/cascadingradium/parallax-walker:latest
     environment:
       HF_HOME: /opt/parallax/models
       WALKER_FILE: walker.pt
