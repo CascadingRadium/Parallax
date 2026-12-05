@@ -8,18 +8,18 @@ A multimodal search engine that learns to navigate long documents and retrieve i
 
 ## Features
 
-- **Multi-hop search** — Connect evidence across distant pages.
-- **Context-aware retrieval** — Discover contextually relevant evidence.
-- **Adaptive traversal** — Learn where to search and when to stop.
-- **Multimodal search** — Search text, tables, charts, and images.
-- **Document chat** — Ask questions and get evidence-grounded answers.
-- **Source traceability** — Retrieve original content with page references.
-- **Local deployment** — Run the entire stack on a single 12 GB GPU.
+- **Multi-hop search** — Connect evidence across distant pages
+- **Context-aware retrieval** — Discover contextually relevant evidence
+- **Adaptive traversal** — Learn where to search and when to stop
+- **Multimodal search** — Search text, tables, charts, and images
+- **Document chat** — Ask questions and get evidence-grounded answers
+- **Source traceability** — Retrieve original content with page references
+- **Local deployment** — Run the entire stack on a single 12 GB GPU
 
 ## Quick start
 
 Parallax needs Linux, an NVIDIA GPU with 12 GB or more and the NVIDIA Container Toolkit. Prebuilt images for the API
-and the walker are published to the GitHub Container Registry with each release. The HTTP API is specified in
+and the walker are published to the GitHub Container Registry with each release. The REST API is specified in
 [`openapi.yaml`](openapi.yaml).
 
 ```bash
