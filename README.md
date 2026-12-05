@@ -7,22 +7,17 @@
 [![Model](https://img.shields.io/badge/%F0%9F%A4%97%20model-parallax--walker-FFD21E)](https://huggingface.co/CascadingRadium/parallax-walker)
 [![Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20dataset-parallax--bench-FFD21E)](https://huggingface.co/datasets/CascadingRadium/parallax-bench)
 
-Parallax is a retrieval system for long documents, built around a learned walk over a knowledge graph.
-
-Answering a question over a long document often means combining evidence spread across pages, tables and figures, and
-a passage can matter only in the context of other evidence. Parallax builds a knowledge graph for each document that
-groups its passages by topic into entities, connects them through relations, and links every entity and relation to
-the passages it came from. A recurrent cross-encoder then walks this graph from the entities that best match the
-question, conditioning every step on the question and the path taken so far, and stops once the evidence is covered.
-The passages it reaches are ranked and returned with their pages.
+A multimodal search engine that learns to navigate long documents and retrieve interconnected evidence across pages, tables, and figures.
 
 ## Features
 
-- **Learned graph traversal:** every hop is scored against the question and the current path
-- **Learned stopping:** the traversal ends on its own once the evidence is covered
-- **Multi-hop evidence:** retrieves passages several hops away from the starting entities
-- **Multimodal documents:** text, tables, charts and images, each traced to its page
-- **Single GPU:** the full stack runs on one 12 GB card
+- **Multi-hop search** — Connect evidence across distant pages.
+- **Context-aware retrieval** — Discover contextually relevant evidence.
+- **Adaptive traversal** — Learn where to search and when to stop.
+- **Multimodal search** — Search text, tables, charts, and images.
+- **Document chat** — Ask questions and get evidence-grounded answers.
+- **Source traceability** — Retrieve original content with page references.
+- **Local deployment** — Run the entire stack on a single 12 GB GPU.
 
 ## Quick start
 
