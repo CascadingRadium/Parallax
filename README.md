@@ -1,11 +1,8 @@
 # 🔭 Parallax
-
+![License](https://img.shields.io/badge/license-Apache%202.0-blue)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
-![PyTorch](https://img.shields.io/badge/PyTorch-2-EE4C2C?logo=pytorch&logoColor=white)
 ![CUDA 13.0](https://img.shields.io/badge/CUDA-13.0-76B900?logo=nvidia&logoColor=white)
 ![Docker](https://img.shields.io/badge/deploy-Docker-2496ED?logo=docker&logoColor=white)
-[![Model](https://img.shields.io/badge/%F0%9F%A4%97%20model-parallax--walker-FFD21E)](https://huggingface.co/CascadingRadium/parallax-walker)
-[![Dataset](https://img.shields.io/badge/%F0%9F%A4%97%20dataset-parallax--bench-FFD21E)](https://huggingface.co/datasets/CascadingRadium/parallax-bench)
 
 A multimodal search engine that learns to navigate long documents and retrieve interconnected evidence across pages, tables, and figures.
 
@@ -47,7 +44,26 @@ curl -H 'content-type: application/json' \
   -d '{"question": "What was Q3 revenue?", "top_k": 5}' parallax:8000/chat   # answer with page citations
 ```
 
-## Model and data
+## Dependencies
 
-- [parallax-walker](https://huggingface.co/CascadingRadium/parallax-walker): the trained traversal model
-- [parallax-bench](https://huggingface.co/datasets/CascadingRadium/parallax-bench): model training and evaluation
+- [Docling](https://github.com/docling-project/docling)
+- [LightRAG](https://github.com/HKUDS/LightRAG)
+- [BM25S](https://github.com/xhluca/bm25s)
+- [vLLM](https://github.com/vllm-project/vllm)
+- [Infinity](https://github.com/michaelfeil/infinity)
+- [PyTorch](https://github.com/pytorch/pytorch)
+- [Transformers](https://github.com/huggingface/transformers)
+- [FastAPI](https://github.com/fastapi/fastapi)
+
+## Models
+
+- [Qwen3.5-4B](https://huggingface.co/cyankiwi/Qwen3.5-4B-AWQ-4bit)
+- [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
+- [Parallax Walker](https://huggingface.co/CascadingRadium/parallax-walker)
+
+## Benchmarks
+- [Parallax Bench](https://huggingface.co/datasets/CascadingRadium/parallax-bench)
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE).
