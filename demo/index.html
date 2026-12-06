@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Parallax · Retrieval workbench</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/welcome.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div><p class="brand"><span aria-hidden="true"></span>Parallax</p><h1>Retrieval workbench</h1></div>
+    <div class="connection"><p id="health" role="status">Checking API…</p><button id="refresh" type="button">Refresh status</button></div>
+  </header>
+  <main>
+    <section class="welcome" aria-labelledby="welcome-title">
+      <div class="welcome-scene">
+        <div class="welcome-atmosphere" aria-hidden="true"></div>
+        <div class="welcome-grid" aria-hidden="true"></div>
+        <div class="welcome-copy">
+          <h2 id="welcome-title">Welcome to <span>Parallax</span></h2>
+          <p>Ask questions across your PDFs and see the evidence behind each answer.</p>
+          <a class="welcome-action" href="#workbench">Open the workbench</a>
+        </div>
+        <div class="welcome-story">
+          <div class="story-captions">
+            <p><strong>Start with a PDF.</strong> Upload a document and ask a question.</p>
+            <p><strong>Connect the evidence.</strong> The walker follows relationships between entities.</p>
+            <p><strong>Check the source.</strong> Open the cited page to verify the result.</p>
+          </div>
+          <nav class="story-control" aria-label="Scroll story chapters">
+            <button type="button" data-chapter-target="upload" aria-current="step">Upload</button>
+            <button type="button" data-chapter-target="walk">Walk</button>
+            <button type="button" data-chapter-target="cite">Cite</button>
+          </nav>
+          <p class="story-scroll-hint">Scroll to see how a PDF becomes cited evidence.</p>
+        </div>
+        <dl class="welcome-modes">
+          <div><dt>Parallax Walker</dt><dd>Follows learned connections through the document graph.</dd></div>
+          <div><dt>LightRAG Mix</dt><dd>Combines graph context with embedding search.</dd></div>
+          <div><dt>Dense</dt><dd>Finds passages by similarity to your question.</dd></div>
+        </dl>
+      </div>
+    </section>
+    <div id="workbench" class="workspace" tabindex="-1">
+      <section class="query">
+        <h2>Ask a question</h2>
+        <form id="query">
+          <label for="question">Question</label>
+          <textarea id="question" rows="3" required placeholder="What evidence supports the main conclusion?"></textarea>
+          <fieldset><legend>Retrieval mode</legend><div class="modes">
+            <label><input name="mode" type="radio" value="walk" checked><span>Parallax Walker</span></label>
+            <label><input name="mode" type="radio" value="mix"><span>LightRAG Mix</span></label>
+            <label><input name="mode" type="radio" value="naive"><span>Dense</span></label>
+          </div></fieldset>
+          <div class="row actions">
+            <label for="top-k">Top results</label><input id="top-k" type="number" min="1" step="1" value="5" required>
+            <button type="submit" value="retrieve">Find evidence</button>
+            <button class="secondary" type="submit" value="chat">Generate answer</button>
+          </div>
+        </form>
+        <p id="query-status" role="status"></p>
+        <div id="results" aria-busy="false"></div>
+      </section>
+      <section class="document">
+        <div id="pdf-header" class="panel-header">
+          <h2>PDF preview</h2>
+          <span id="active-page" hidden></span>
+          <a id="open-page" hidden target="_blank" rel="noopener">Open cited page</a>
+        </div>
+        <div class="document-actions">
+          <form id="upload">
+            <label class="file-action" for="files">Add PDFs</label>
+            <input id="files" class="file-input" type="file" accept="application/pdf,.pdf" multiple>
+          </form>
+          <label class="file-action secondary-action" for="local-pdfs">Preview local PDFs</label>
+          <input id="local-pdfs" class="file-input" type="file" accept="application/pdf,.pdf" multiple>
+        </div>
+        <p id="index-status" role="status"></p>
+        <div id="upload-results" role="status"></div>
+        <div class="pdf-stage">
+          <iframe id="pdf" title="Source PDF" hidden></iframe>
+          <div class="pdf-placeholder" aria-hidden="true"><span></span></div>
+        </div>
+        <p id="pdf-status" role="status">Add PDFs to preview cited pages.</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

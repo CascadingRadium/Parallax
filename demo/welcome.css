@@ -1,0 +1,115 @@
+html { scroll-behavior: smooth; }
+.welcome {
+  padding: 0;
+  border: 0;
+  margin-bottom: 1.25rem;
+  min-height: 170svh;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.welcome-scene {
+  position: sticky;
+  top: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr);
+  align-items: center;
+  gap: clamp(1.5rem, 4vw, 4rem);
+  padding: clamp(1.5rem, 5vw, 4rem);
+  min-height: max(28rem, calc(100svh - 10rem));
+  border-radius: 1rem;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  isolation: isolate;
+  background: #0d2030;
+  animation: enter 420ms ease-out both;
+}
+.welcome-atmosphere, .welcome-grid {
+  position: absolute;
+  inset: -60% 0 -15%;
+  pointer-events: none;
+  z-index: -1;
+}
+.welcome-atmosphere {
+  background: radial-gradient(ellipse at 87% 58%, #23555d 0%, #163740 28%, transparent 66%);
+  transform: translateY(var(--atmosphere-shift, 0px));
+}
+.welcome-grid {
+  background-image: linear-gradient(#8bf6d328 1px, transparent 1px), linear-gradient(90deg, #8bf6d328 1px, transparent 1px);
+  background-size: 3rem 3rem;
+  mask-image: radial-gradient(ellipse at 88% 58%, #000 0%, transparent 62%);
+  transform: translateY(var(--grid-shift, 0px));
+}
+.welcome-copy { display: grid; justify-items: start; gap: 1rem; }
+.story-captions { display: grid; min-height: 4rem; }
+.story-captions strong { color: var(--ink); }
+.story-control { display: flex; gap: .35rem; margin-top: .45rem; flex-wrap: wrap; }
+.story-control button { background: transparent; color: var(--muted); border-color: #37566a; }
+.story-control button:hover:not(:disabled) { background: #254457; color: var(--ink); }
+.story-control button[aria-current=step] { background: var(--accent); color: #06251e; border-color: var(--accent); }
+.welcome .story-scroll-hint { margin-top: .6rem; font-size: .875rem; }
+.welcome[data-chapter] .story-captions p { grid-area: 1 / 1; visibility: hidden; opacity: 0; transition: opacity 250ms ease, visibility 250ms; }
+.welcome[data-chapter=upload] .story-captions p:nth-child(1),
+.welcome[data-chapter=walk] .story-captions p:nth-child(2),
+.welcome[data-chapter=cite] .story-captions p:nth-child(3) { visibility: visible; opacity: 1; }
+.welcome h2 { font-size: clamp(2.5rem, 6.5vw, 5.5rem); line-height: .99; letter-spacing: -.065em; text-wrap: balance; }
+.welcome h2 span { color: var(--accent); }
+.welcome-story {
+  align-self: center;
+  padding: clamp(1rem, 2.5vw, 1.65rem);
+  border: 1px solid #376359;
+  border-radius: .85rem;
+  background: #0c1e2ce6;
+}
+.welcome-story .story-captions strong { display: block; margin-bottom: .25rem; font-size: 1.22rem; }
+.document .panel-header { padding-bottom: .7rem; border-bottom: 1px solid var(--line); }
+.welcome p { max-width: 34rem; color: var(--muted); font-size: clamp(1rem, 1.8vw, 1.15rem); }
+.welcome-action {
+  display: inline-block;
+  padding: .58rem .9rem;
+  border-radius: .55rem;
+  text-decoration: none;
+  color: #06251e;
+  background: var(--accent);
+  transition: background 150ms ease, transform 150ms ease;
+}
+.welcome-action:hover { background: #9af8d9; transform: translateY(-2px); }
+.welcome-action:active { transform: translateY(0); }
+.welcome-modes {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .85rem;
+  margin: 0;
+}
+.welcome-modes > div {
+  padding: 1rem;
+  background: #102637;
+  border: 1px solid #2a4b59;
+  border-radius: .7rem;
+}
+.welcome-modes dt { font-weight: 650; }
+.welcome-modes dd { margin: .12rem 0 0; color: var(--muted); font-size: .875rem; }
+@keyframes enter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (max-width: 660px) {
+  .welcome { min-height: 0; }
+  .welcome-scene, .welcome-modes { grid-template-columns: 1fr; }
+  .welcome-scene { position: relative; }
+}
+@media (max-height: 690px), (max-width: 660px) {
+  .welcome { min-height: 0; }
+  .welcome-scene { position: relative; }
+}
+@media (max-height: 690px), (max-width: 660px), (prefers-reduced-motion: reduce) {
+  .story-control, .story-scroll-hint { display: none; }
+  .welcome[data-chapter] .story-captions p { grid-area: auto; visibility: visible; opacity: 1; }
+  .story-captions { gap: .5rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .welcome { min-height: 0; }
+  .welcome-scene { position: relative; }
+}
