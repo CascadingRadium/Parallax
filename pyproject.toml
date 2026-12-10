@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "parallax"
-version = "1.0.1"
+version = "1.0.2"
 description = "Chat with your PDFs: text, tables, charts and images. Every answer cited to the page."
 requires-python = ">=3.12"
 dependencies = [
