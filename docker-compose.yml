@@ -108,7 +108,7 @@ services:
       HF_HOME: /opt/parallax/models
       WALKER_FILE: walker.pt
       WALKER_REPO: CascadingRadium/parallax-walker
-      WALKER_REVISION: 0a272eec368667f24191ff8d06e678da52efdbdb
+      WALKER_REVISION: 90dccddf351255e807c27ee04852015805d28212
     volumes: *root-volume
     gpus: all
     restart: unless-stopped
