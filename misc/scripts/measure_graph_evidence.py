@@ -1,5 +1,3 @@
-"""Measure annotated evidence coverage from saved Parallax Bench indexes."""
-
 from __future__ import annotations
 
 import argparse
@@ -24,11 +22,13 @@ def gold_layouts(question: dict) -> set[int]:
 def measure_document(folder: Path) -> tuple[Counter, dict[str, Counter]]:
     questions = json.loads((folder / "questions.json").read_text(encoding="utf-8"))
     with tarfile.open(folder / "Backup" / "backup.tar") as archive:
+
         def read(name: str) -> bytes:
             member = archive.getmember(name)
-            if not member.isfile():
+            file = archive.extractfile(member) if member.isfile() else None
+            if file is None:
                 raise ValueError(f"expected a regular file at {name}")
-            with archive.extractfile(member) as file:
+            with file:
                 return file.read()
 
         saved = nx.read_graphml(BytesIO(read("index/graph_chunk_entity_relation.graphml")))
@@ -59,7 +59,7 @@ def measure_document(folder: Path) -> tuple[Counter, dict[str, Counter]]:
             if chunk in cited:
                 graph_cited.add(layout)
 
-    kinds = {row.layout: row.type for rows in layouts.values() for row in rows}
+    kinds = {row.layout: row.model_dump()["type"] for rows in layouts.values() for row in rows}
     gold = set()
     counts = Counter(questions=len(questions), indexed_layouts=len(indexed), graph_cited_layouts=len(graph_cited))
     for question in questions:
