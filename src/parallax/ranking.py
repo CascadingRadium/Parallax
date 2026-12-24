@@ -13,7 +13,11 @@ Events = list[tuple[list[Item], float]]
 
 
 def rrf(
-    pool: list[str], keys: list[Callable[[str], object]], limit: int | None = None, *, dense_order: Sequence[str] = (),
+    pool: list[str],
+    keys: list[Callable[[str], object]],
+    limit: int | None = None,
+    *,
+    dense_order: Sequence[str] = (),
 ) -> list[str]:
     ranks = [{chunk: rank for rank, chunk in enumerate(dense_order)}]
     ranks.extend({chunk: rank for rank, chunk in enumerate(sorted(pool, key=key))} for key in keys)
