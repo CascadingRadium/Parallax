@@ -76,9 +76,8 @@ If you use Parallax, please cite the paper:
                   Bhatia, Sameeksha and
                   Das, Anindya and
                   Jain, Rishabh},
-  title        = {Learning to Walk Knowledge Graphs for Long-
-                   Document Retrieval
-                  },
+  title        = {Learning to Walk Knowledge Graphs for 
+                  Long-Document Retrieval},
   month        = dec,
   year         = 2026,
   publisher    = {Zenodo},
