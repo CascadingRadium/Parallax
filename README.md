@@ -3,7 +3,7 @@
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![CUDA 13.0](https://img.shields.io/badge/CUDA-13.0-76B900?logo=nvidia&logoColor=white)
 ![Docker](https://img.shields.io/badge/deploy-Docker-2496ED?logo=docker&logoColor=white)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25610496.svg)](https://doi.org/10.5281/zenodo.25610496)
+[![arXiv](https://img.shields.io/badge/arXiv-2612.44061-b31b1b.svg)](https://arxiv.org/abs/2612.44061)
 
 A multimodal search engine that learns to navigate long documents and retrieve interconnected evidence across pages, tables, and figures.
 
@@ -67,23 +67,17 @@ curl -H 'content-type: application/json' \
 
 ## Citation
 
-If you use Parallax, please cite the paper:
+If you use Parallax, please cite the paper (https://arxiv.org/abs/2612.44061):
 
 ```bibtex
-@misc{rampure_2026_25610496,
-  author       = {Rampure, Rahul and
-                  Ashique, Adil and
-                  Bhatia, Sameeksha and
-                  Das, Anindya and
-                  Jain, Rishabh},
-  title        = {Learning to Walk Knowledge Graphs for 
-                  Long-Document Retrieval},
-  month        = dec,
-  year         = 2026,
-  publisher    = {Zenodo},
-  version      = 1,
-  doi          = {10.5281/zenodo.25610496},
-  url          = {https://doi.org/10.5281/zenodo.25610496},
+@misc{rampure2026learningwalkknowledgegraphs,
+      title={Learning to Walk Knowledge Graphs for Long-Document Retrieval}, 
+      author={Rahul Rampure and Anindya Das and Adil Ashique and Rishabh Jain and Sameeksha Bhatia},
+      year={2026},
+      eprint={2612.44061},
+      archivePrefix={arXiv},
+      primaryClass={cs.IR},
+      url={https://arxiv.org/abs/2612.44061}, 
 }
 ```
 
